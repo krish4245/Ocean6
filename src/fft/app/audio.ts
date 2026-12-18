@@ -38,6 +38,12 @@ export class BoatAudio {
     return this.muted;
   }
 
+  setPaused(paused: boolean): void {
+    if (!this.ctx || this.ctx.state === "closed") return;
+    const operation = paused ? this.ctx.suspend() : this.ctx.resume();
+    void operation.catch(() => {});
+  }
+
   private async unlock(): Promise<void> {
     if (this.started || this.loading) return;
     this.loading = true;

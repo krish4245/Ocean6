@@ -183,14 +183,18 @@ export interface TierConfig {
   rain: boolean;
   /** Screen-space reflections allowed on this tier. */
   ssr: boolean;
+  /** Maximum drawing-buffer pixel ratio on this tier. */
+  dprCap: number;
+  /** Shadow map edge length in pixels, or zero when shadows are disabled. */
+  shadowSize: number;
 }
 
 const TIERS: Record<QualityTier, TierConfig> = {
-  low: { N: 256, finestN: 256, cascades: 1, meshSegments: 16, foam: false, sss: false, spray: false, rain: false, ssr: false },
-  medium: { N: 128, finestN: 128, cascades: 1, meshSegments: 24, foam: false, sss: true, spray: true, rain: false, ssr: false },
-  high: { N: 256, finestN: 256, cascades: 3, meshSegments: 64, foam: true, sss: true, spray: true, rain: true, ssr: true },
-  ultra: { N: 512, finestN: 512, cascades: 3, meshSegments: 64, foam: true, sss: true, spray: true, rain: true, ssr: true },
-  max: { N: 512, finestN: 512, cascades: 3, meshSegments: 64, foam: true, sss: true, spray: true, rain: true, ssr: true },
+  low: { N: 128, finestN: 128, cascades: 1, meshSegments: 16, foam: false, sss: false, spray: false, rain: false, ssr: false, dprCap: 1, shadowSize: 0 },
+  medium: { N: 128, finestN: 128, cascades: 2, meshSegments: 24, foam: false, sss: true, spray: false, rain: false, ssr: false, dprCap: 1.25, shadowSize: 0 },
+  high: { N: 256, finestN: 128, cascades: 3, meshSegments: 64, foam: true, sss: true, spray: true, rain: true, ssr: true, dprCap: 1.5, shadowSize: 512 },
+  ultra: { N: 256, finestN: 128, cascades: 4, meshSegments: 64, foam: true, sss: true, spray: true, rain: true, ssr: true, dprCap: 1.5, shadowSize: 1024 },
+  max: { N: 512, finestN: 512, cascades: 3, meshSegments: 64, foam: true, sss: true, spray: true, rain: true, ssr: true, dprCap: 1.5, shadowSize: 1024 },
 };
 
 export function tierConfig(t: QualityTier): TierConfig {

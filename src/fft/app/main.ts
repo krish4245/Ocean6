@@ -3,7 +3,7 @@
  * sequence, RAF loop. Exposes `window.__app` for the e2e tests.
  */
 import * as THREE from "three";
-import { cloneParams, DEFAULT_PARAMS, type OceanParams, type QualityTier } from "../core/params";
+import { cloneParams, DEFAULT_PARAMS, tierConfig, type OceanParams, type QualityTier } from "../core/params";
 import { GpuTimer } from "../gpu/gpuTimer";
 import { hasHeightReadback } from "../render/cascadeTextures";
 import { Ocean } from "../render/ocean";
@@ -24,6 +24,7 @@ import { formatLoss, formatPreviousLoss, GpuWatch, loadLoss, saveLoss } from "./
 import { Gui } from "./gui";
 import { Hud, type HudStats } from "./hud";
 import { LoadingOverlay, nextFrame } from "./loading";
+import { FRAME_BUDGET_MS, FrameBudget } from "./performance";
 import { INITIAL_PRESET, PRESET_NAMES, PRESETS, getPath, presetParams, setPath } from "./presets";
 import "./styles.css";
 
@@ -148,22 +149,23 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
-  const deviceDpr = window.devicePixelRatio || 1;
-  const minDpr = Math.min(deviceDpr, 0.55);
-  const maxDpr = Math.max(minDpr, Math.min(deviceDpr, 0.95));
-  // GTA-style dynamic resolution starting at 0.80× DPR to lock 144 FPS cleanly.
-  let dpr = Math.min(deviceDpr, 0.8);
-  const setRenderDpr = (next: number): void => {
-    dpr = THREE.MathUtils.clamp(next, minDpr, maxDpr);
+  const budget = new FrameBudget();
+  let userDprCap = Infinity;
+  let params = presetParams(INITIAL_PRESET, DEFAULT_PARAMS);
+  const maxDpr = (): number => Math.min(window.devicePixelRatio || 1, tierConfig(params.quality).dprCap, userDprCap);
+  let dpr = maxDpr() * budget.scale;
+  const applyRenderScale = (): void => {
+    const next = maxDpr() * budget.scale;
+    if (Math.abs(next - dpr) < 0.001) return;
+    dpr = next;
     renderer.setPixelRatio(dpr);
-    renderer.setSize(window.innerWidth, window.innerHeight);
   };
   renderer.setPixelRatio(dpr);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.domElement.id = "canvas";
   root.insertBefore(renderer.domElement, loading.el);
 
-  let params = presetParams(INITIAL_PRESET, DEFAULT_PARAMS);
+  renderer.info.autoReset = false;
   let presetName = INITIAL_PRESET;
   const scene = new THREE.Scene();
   const sceneFog = new THREE.Fog(params.fog.color, params.fog.near, params.fog.far);
@@ -172,7 +174,8 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   const gpuTimer = new GpuTimer(renderer);
   // Off by default: the queries cost 2–7 % of frame rate (docs/perf.md).
   // `?gpuTimer=1` or `__app.setGpuTimer(true)` turns them on.
-  gpuTimer.enabled = query.get("gpuTimer") === "1";
+  let userGpuTiming = query.get("gpuTimer") === "1";
+  gpuTimer.enabled = userGpuTiming || budget.benchmarking;
   const ocean = new Ocean(renderer, params, { timer: gpuTimer });
   scene.add(ocean);
   // Give the glTF boat, palms and rocks the same HDR sky that the water reflects.
@@ -180,6 +183,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   scene.environmentIntensity = 1.0;
   if (!hasHeightReadback(ocean.sim)) throw new Error("simulation has no height readback (buoyancy)");
   const sim = ocean.sim;
+  let fftMiB = estimateFftMiB(sim.cascades);
   await nextFrame();
 
   // 2. Environment: hull, lights, cameras.
@@ -227,12 +231,12 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   // a ±70 m box around the chase camera, refreshed by hand once per tick in
   // boat mode (the ship is the only caster; nothing else receives).
   // Sun shadow map: only enabled on high+ quality tiers so medium runs >60 FPS everywhere.
-  const useShadows = params.quality === "high" || params.quality === "ultra" || params.quality === "max";
+  const useShadows = tierConfig(params.quality).shadowSize > 0;
   renderer.shadowMap.enabled = useShadows;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   sun.castShadow = useShadows;
-  sun.shadow.mapSize.set(512, 512);
+  sun.shadow.mapSize.set(tierConfig(params.quality).shadowSize || 512, tierConfig(params.quality).shadowSize || 512);
   sun.shadow.camera.left = sun.shadow.camera.bottom = -9;
   sun.shadow.camera.right = sun.shadow.camera.top = 9;
   sun.shadow.camera.near = 1;
@@ -330,17 +334,47 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   // UI.
   const card = buildModeCard(ui, rig);
   const hud = new Hud(ui, card.fps, "GPU WebGL2", gpuTimer.supported);
-  const gui = new Gui(ui, params, presetName, dpr);
+  const gui = new Gui(ui, params, presetName, maxDpr(), "gpu" in navigator);
+  gui.setGpuTiming(userGpuTiming && gpuTimer.supported, gpuTimer.supported);
+  const perfToggle = document.createElement("button");
+  perfToggle.className = "performance-toggle";
+  perfToggle.type = "button";
+  perfToggle.textContent = "F3 · Performance";
+  perfToggle.setAttribute("aria-expanded", "false");
+  root.appendChild(perfToggle);
+  const togglePerformance = (): void => {
+    const open = ui.classList.toggle("is-open");
+    perfToggle.setAttribute("aria-expanded", String(open));
+    perfToggle.textContent = open ? "F3 · Close performance" : "F3 · Performance";
+  };
+  perfToggle.addEventListener("click", togglePerformance);
+  window.addEventListener("keydown", (event) => {
+    if (event.code === "F3" && !event.repeat) {
+      event.preventDefault();
+      togglePerformance();
+    }
+  });
 
   /** Sim clock (seconds); advanced by the tick, read by the rebuild too. */
   let simTime = 0;
   let rebuilding = false;
   const applyParams = (next: OceanParams): void => {
     params = next;
-    const shadowsOn = params.quality === "high" || params.quality === "ultra" || params.quality === "max";
+    const tier = tierConfig(params.quality);
+    const shadowsOn = tier.shadowSize > 0;
     renderer.shadowMap.enabled = shadowsOn;
     sun.castShadow = shadowsOn;
+    const shadowSize = tier.shadowSize || 512;
+    if (sun.shadow.mapSize.x !== shadowSize || (!shadowsOn && sun.shadow.map)) {
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+      sun.shadow.mapSize.set(shadowSize, shadowSize);
+    }
+    renderer.shadowMap.needsUpdate = true;
     ocean.setParams(params);
+    fftMiB = estimateFftMiB(sim.cascades);
+    applyRenderScale();
+    gui.setPixelRatio(maxDpr());
     reef.setParams(params);
     sceneFog.color.set(params.fog.color);
     sceneFog.near = params.fog.near;
@@ -379,7 +413,12 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     gui.setRebuilding(false);
     rebuilding = false;
   };
-  const setQuality = (tier: QualityTier): Promise<void> => rebuild(tier);
+  const setQuality = (tier: QualityTier): Promise<void> => {
+    budget.setAuto(false);
+    gui.setAutoQuality(false);
+    gpuTimer.enabled = userGpuTiming;
+    return rebuild(tier);
+  };
 
   // WebGL context loss (spec §3): three stops rendering by itself; we pause
   // the simulation and readbacks, say so in the HUD, and on restore rebuild
@@ -405,6 +444,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   });
 
   const setPreset = (name: string): Promise<void> => {
+    dynamicColors = false;
     presetName = name;
     gui.setPreset(name);
     applyParams(presetParams(name, params));
@@ -423,7 +463,17 @@ async function boot(loading: LoadingOverlay): Promise<void> {
         applyParams(setPath(params, e.path, e.value));
         break;
       case "pixelRatio":
-        setRenderDpr(e.value);
+        userDprCap = e.value;
+        applyRenderScale();
+        gui.setPixelRatio(maxDpr());
+        break;
+      case "autoQuality":
+        budget.setAuto(e.value);
+        gpuTimer.enabled = userGpuTiming || budget.benchmarking;
+        break;
+      case "gpuTiming":
+        userGpuTiming = e.value;
+        gpuTimer.enabled = userGpuTiming || budget.benchmarking;
         break;
       case "toggle":
         if (e.id === "buoyancyProbes") probesOn = e.value;
@@ -436,13 +486,16 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   });
 
   window.addEventListener("resize", () => {
+    applyRenderScale();
+    gui.setPixelRatio(maxDpr());
     renderer.setSize(window.innerWidth, window.innerHeight);
     rig.camera.aspect = window.innerWidth / window.innerHeight;
     rig.camera.updateProjectionMatrix();
   });
 
-  // RAF loop — uncapped so 120/144/165 Hz displays run at native refresh.
+  // RAF runs at display cadence; rendering is capped at 60 Hz.
   let lastNow = performance.now();
+  let nextFrameAt = 0;
   let shadowTimer = 1 / 30;
   let wakeTimer = 1 / 60;
   let frameWaiters: (() => void)[] = [];
@@ -474,14 +527,8 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     hidden: false,
     bufferHeight: 0,
   };
-  let adaptiveFrame = 0;
-  let frameTimeEma = 16.67;
-  let frameWorkEma = 0;
-  let headroomChecks = 0;
-  let fallbackSsrDisabled = false;
-
   /** One sim + render step of `dt` seconds (RAF-timed live, fixed when driven). */
-  const tick = (dt: number): void => {
+  const tick = (dt: number, intervalMs = dt * 1000, measure = true): void => {
     if (contextLost && !rebuilding) {
       // Nothing to draw into; keep the clock and the frame waiters moving.
       const waiters = frameWaiters;
@@ -493,6 +540,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     // (evolvePass / oceanCpu), so it must not be applied here as well.
     simTime += dt;
     const t0 = performance.now();
+    renderer.info.reset();
     gpuTimer.poll();
 
     const boat = rig.mode === "boat";
@@ -734,31 +782,17 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     const frameWorkMs = performance.now() - t0;
     const info = renderer.info.render;
     stunts.tickFps();
-    hud.frame(frameWorkMs, info.calls, info.triangles, dpr, gpuTimer.smoothed(), gpuTimer.floor());
+    hud.frame(intervalMs, info.calls, info.triangles, dpr, gpuTimer.smoothed(), gpuTimer.floor(),
+      budget.cpuMs, params.quality, budget.scale, renderer.info.memory.textures, fftMiB, budget.benchmarking);
 
-    // GTA-style dynamic resolution scaling targeting locked 144 FPS (~6.9 ms frame).
-    adaptiveFrame++;
-    const frameMs = Math.max(frameWorkMs, dt * 1000);
-    frameTimeEma += (frameMs - frameTimeEma) * 0.1;
-    frameWorkEma += (frameWorkMs - frameWorkEma) * 0.1;
-    if (adaptiveFrame > 60 && adaptiveFrame % 30 === 0) {
-      if ((frameTimeEma > 7.8 || frameWorkEma > 5.2) && dpr > minDpr + 0.01) {
-        setRenderDpr(Math.max(minDpr, dpr - 0.06));
-        headroomChecks = 0;
-      } else if (frameTimeEma < 6.8 && frameWorkEma < 3.6 && dpr < maxDpr - 0.01) {
-        if (++headroomChecks >= 6) {
-          setRenderDpr(Math.min(maxDpr, dpr + 0.04));
-          headroomChecks = 0;
-        }
-      } else {
-        headroomChecks = 0;
-      }
-      if (!fallbackSsrDisabled && dpr <= minDpr + 0.01 && frameTimeEma > 10.5 && params.fresnel.ssr) {
-        const next = cloneParams(params);
-        next.fresnel.ssr = false;
-        applyParams(next);
-        fallbackSsrDisabled = true;
-      }
+    if (measure && !rebuilding) {
+      const wasBenchmarking = budget.benchmarking;
+      const previousScale = budget.scale;
+      const gpuMs = gpuTimer.enabled ? (gpuTimer.results()?.total ?? null) : null;
+      const tier = budget.sample(intervalMs, frameWorkMs, gpuMs, params.quality);
+      if (wasBenchmarking && !budget.benchmarking) gpuTimer.enabled = userGpuTiming;
+      if (previousScale !== budget.scale) applyRenderScale();
+      if (tier) void rebuild(tier);
     }
 
     const waiters = frameWaiters;
@@ -773,11 +807,17 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   let rafScheduled = false;
   const rafTick = (now: number): void => {
     rafScheduled = false;
-    if (driving) return;
-    // Uncapped native display refresh (supports 60 / 120 / 144 / 1000+ Hz).
-    const dt = Math.min(0.05, Math.max(0.00025, (now - lastNow) / 1000));
+    if (driving || document.hidden) return;
+    if (nextFrameAt && now + 0.5 < nextFrameAt) {
+      scheduleRaf();
+      return;
+    }
+    if (!nextFrameAt || now - nextFrameAt > 50) nextFrameAt = now;
+    nextFrameAt += FRAME_BUDGET_MS;
+    const intervalMs = Math.max(0.25, now - lastNow);
+    const dt = Math.min(0.05, intervalMs / 1000);
     lastNow = now;
-    tick(dt);
+    tick(dt, intervalMs);
     scheduleRaf();
   };
   const scheduleRaf = (): void => {
@@ -785,16 +825,25 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     rafScheduled = true;
     requestAnimationFrame(rafTick);
   };
+  document.addEventListener("visibilitychange", () => {
+    lastNow = performance.now();
+    nextFrameAt = 0;
+    budget.resetTiming();
+    rig.clearInput();
+    audio.setPaused(document.hidden);
+    if (!document.hidden) scheduleRaf();
+  });
   const frame = (): Promise<void> => new Promise((r) => frameWaiters.push(r));
   const step = (dt: number, frames = 1): Promise<void> => {
     if (driving) return Promise.reject(new Error("step: already driving"));
     if (!(dt > 0) || !(frames >= 0)) return Promise.reject(new Error("step: dt must be > 0 and frames ≥ 0"));
     driving = true;
     try {
-      for (let i = 0; i < frames; i++) tick(dt);
+      for (let i = 0; i < frames; i++) tick(dt, dt * 1000, false);
     } finally {
       driving = false;
       lastNow = performance.now();
+      nextFrameAt = 0;
       scheduleRaf();
     }
     return Promise.resolve();
@@ -830,7 +879,9 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     simTime: () => simTime,
     stats: () => hud.stats(),
     setGpuTimer: (on) => {
-      gpuTimer.enabled = on;
+      userGpuTiming = on;
+      gui.setGpuTiming(on && gpuTimer.supported, gpuTimer.supported);
+      gpuTimer.enabled = on || budget.benchmarking;
       return frame();
     },
     contextLost: () => contextLost,
@@ -889,6 +940,22 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     preset: () => presetName,
     wakeSample: (dx, dz) => wake.sample(dx, dz),
   };
+}
+
+/** Estimate only FFT texture storage, excluding mipmaps and other scene assets. */
+function estimateFftMiB(cascades: readonly { N: number; foam: unknown }[]): number {
+  const sizes = new Set<number>();
+  let bytes = 0;
+  for (const cascade of cascades) {
+    // Spectrum, Gaussian input, four evolve outputs, three unpack outputs, foam pair.
+    bytes += cascade.N * cascade.N * 16 * (9 + (cascade.foam ? 2 : 0));
+    if (!sizes.has(cascade.N)) {
+      sizes.add(cascade.N);
+      // Shared FFT ping-pong targets each have four RGBA32F attachments.
+      bytes += cascade.N * cascade.N * 16 * 8;
+    }
+  }
+  return bytes / (1024 * 1024);
 }
 
 function smoothstep(a: number, b: number, x: number): number {

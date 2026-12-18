@@ -10,7 +10,7 @@ import { withCommon } from "./shaders/include";
 import vert from "./shaders/water.vert.glsl?raw";
 import frag from "./shaders/water.frag.glsl?raw";
 
-const MAX_CASCADES = 3;
+const MAX_CASCADES = 4;
 
 let blackTexture: THREE.DataTexture | undefined;
 /** 1×1 zero texture bound where a cascade has no foam or does not exist. */
@@ -49,14 +49,16 @@ export class WaterMaterial extends THREE.RawShaderMaterial {
       uniforms: {
         uOrigin: { value: new THREE.Vector2() },
         uBaseCell: { value: 1 },
-        uSizes: { value: new THREE.Vector3(1, 1, 1) },
+        uSizes: { value: new THREE.Vector4(1, 1, 1, 1) },
         uChoppiness: { value: 1 },
         uDisp0: { value: blackTex() },
         uDisp1: { value: blackTex() },
         uDisp2: { value: blackTex() },
+        uDisp3: { value: blackTex() },
         uDeriv0: { value: blackTex() },
         uDeriv1: { value: blackTex() },
         uDeriv2: { value: blackTex() },
+        uDeriv3: { value: blackTex() },
         uFoam0: { value: blackTex() },
         uFoam1: { value: blackTex() },
         uFoam2: { value: blackTex() },
@@ -111,7 +113,7 @@ export class WaterMaterial extends THREE.RawShaderMaterial {
     (u.uAbsorption as THREE.IUniform).value = toLinear(p.color.absorptionColor);
     (u.uTransmission as THREE.IUniform).value = toLinear(p.color.transmissionColor);
     (u.uDepth as THREE.IUniform).value = p.color.depth;
-    (u.uSssIntensity as THREE.IUniform).value = p.sss.intensity;
+    (u.uSssIntensity as THREE.IUniform).value = tierConfig(p.quality).sss ? p.sss.intensity : 0;
     (u.uSssPower as THREE.IUniform).value = p.sss.power;
     const ior = p.fresnel.iorRatio;
     (u.uIor as THREE.IUniform).value = ior;
@@ -129,16 +131,14 @@ export class WaterMaterial extends THREE.RawShaderMaterial {
   /** Bind the cascade textures (call every frame: sims ping-pong targets). */
   setCascades(c: readonly CascadeTextures[]): void {
     const u = this.uniforms;
-    const sizes = (u.uSizes as THREE.IUniform).value as THREE.Vector3;
-    const sz = [1, 1, 1];
+    const sizes = (u.uSizes as THREE.IUniform).value as THREE.Vector4;
     for (let i = 0; i < MAX_CASCADES; i++) {
       const cas = c[i];
       (u[`uDisp${i}`] as THREE.IUniform).value = cas ? cas.displacement : blackTex();
       (u[`uDeriv${i}`] as THREE.IUniform).value = cas ? cas.derivatives : blackTex();
-      (u[`uFoam${i}`] as THREE.IUniform).value = cas?.foam ?? blackTex();
-      if (cas) sz[i] = cas.size;
+      if (i < 3) (u[`uFoam${i}`] as THREE.IUniform).value = cas?.foam ?? blackTex();
     }
-    sizes.set(sz[0] as number, sz[1] as number, sz[2] as number);
+    sizes.set(c[0]?.size ?? 1, c[1]?.size ?? 1, c[2]?.size ?? 1, c[3]?.size ?? 1);
   }
 
   setSky(env: THREE.CubeTexture, sunDir: THREE.Vector3, moonDir: THREE.Vector3, moonIntensity: number): void {

@@ -1,5 +1,7 @@
 # Credits and licenses
 
+The complete [dependency inventory](docs/dependency-licenses.md) is generated from the lockfile. The [asset inventory](docs/asset-licenses.md) records sources, licenses and gaps in the existing assets' provenance.
+
 ## Code
 
 The FFT/JONSWAP ocean renderer, GPU simulation, hull buoyancy, wake, spray, lighting, island terrain, and palm placement are adapted from [clean-room-fft-ocean](https://github.com/booherbg/clean-room-fft-ocean) by Blaine Booher, under the MIT License. The full license is included in [OCEAN_ENGINE_LICENSE.txt](OCEAN_ENGINE_LICENSE.txt).

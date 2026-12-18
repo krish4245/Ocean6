@@ -30,11 +30,12 @@ uniform sampler2D uWaterNormals;
 uniform float uHasWaterNormals;
 uniform vec2 uResolution;
 
-uniform vec3 uSizes;
+uniform vec4 uSizes;
 uniform float uChoppiness;
 uniform sampler2D uDeriv0;
 uniform sampler2D uDeriv1;
 uniform sampler2D uDeriv2;
+uniform sampler2D uDeriv3;
 uniform sampler2D uFoam0;
 uniform sampler2D uFoam1;
 uniform sampler2D uFoam2;
@@ -196,6 +197,9 @@ void main() {
 #if CASCADES > 2
   d += texture(uDeriv2, xz / uSizes.z) * fadeWeight(uSizes.z, dist);
   foamE += texture(uFoam2, xz / uSizes.z).r;
+#endif
+#if CASCADES > 3
+  d += texture(uDeriv3, xz / uSizes.w) * fadeWeight(uSizes.w, dist);
 #endif
   if (uWakeSize > 0.0) {
     vec2 wuv = (xz - uWakeOrigin) / uWakeSize;

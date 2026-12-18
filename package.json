@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests",
+    "licenses": "node scripts/list-licenses.mjs",
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
@@ -21,7 +24,9 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@types/three": "^0.186.0",
     "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^5.9.3",
     "vite": "^7.1.0"
   }
 }

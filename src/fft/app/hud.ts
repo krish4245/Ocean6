@@ -22,6 +22,12 @@ export interface HudStats {
   tris: number;
   dpr: number;
   gpu: HudGpuStats;
+  cpuMs: number;
+  quality: string;
+  scale: number;
+  textures: number;
+  fftMiB: number;
+  benchmarking: boolean;
 }
 
 /** Display order of the GPU sections; anything else is appended. */
@@ -31,11 +37,12 @@ export class Hud {
   readonly el: HTMLElement;
   private readonly fields: Record<string, HTMLElement> = {};
   private readonly gpuLine: HTMLElement;
+  private readonly budgetLine: HTMLElement;
   private readonly bigFps: HTMLElement | null;
   private frames = 0;
   private accumMs = 0;
   private lastFlush = performance.now();
-  private lastStats: HudStats = { fps: 0, frameMs: 0, draws: 0, tris: 0, dpr: 1, gpu: { supported: false, sections: {}, total: 0, floor: 0 } };
+  private lastStats: HudStats = { fps: 0, frameMs: 0, draws: 0, tris: 0, dpr: 1, cpuMs: 0, quality: "", scale: 1, textures: 0, fftMiB: 0, benchmarking: false, gpu: { supported: false, sections: {}, total: 0, floor: 0 } };
   private draws = 0;
   private tris = 0;
   private gpu: Readonly<Record<string, number>> | null = null;
@@ -70,6 +77,10 @@ export class Hud {
       this.fields[key] = span;
     });
     this.el.appendChild(line);
+    this.budgetLine = document.createElement("div");
+    this.budgetLine.className = "hud-line hud-gpu";
+    this.budgetLine.dataset.testid = "hud-budget";
+    this.el.appendChild(this.budgetLine);
     this.gpuLine = document.createElement("div");
     this.gpuLine.className = "hud-line hud-gpu";
     this.gpuLine.dataset.testid = "hud-gpu-sections";
@@ -90,6 +101,12 @@ export class Hud {
     dpr: number,
     gpu: Readonly<Record<string, number>> | null = null,
     gpuFloor = 0,
+    cpuMs = 0,
+    quality = "",
+    scale = 1,
+    textures = 0,
+    fftMiB = 0,
+    benchmarking = false,
   ): void {
     this.frames++;
     this.accumMs += frameMs;
@@ -101,7 +118,7 @@ export class Hud {
     const elapsed = now - this.lastFlush;
     if (elapsed >= 250) {
       const fps = (this.frames * 1000) / elapsed;
-      this.lastStats = { fps, frameMs: this.accumMs / this.frames, draws, tris, dpr, gpu: this.gpuStats() };
+      this.lastStats = { fps, frameMs: this.accumMs / this.frames, draws, tris, dpr, cpuMs, quality, scale, textures, fftMiB, benchmarking, gpu: this.gpuStats() };
       this.frames = 0;
       this.accumMs = 0;
       this.lastFlush = now;
@@ -133,6 +150,7 @@ export class Hud {
     this.fields.draws!.textContent = `Draws ${s.draws}`;
     this.fields.tris!.textContent = `Tris ${formatK(s.tris)}`;
     this.fields.dpr!.textContent = `DPR ${s.dpr.toFixed(2)}`;
+    this.budgetLine.textContent = `${s.quality.toUpperCase()}${s.benchmarking ? " · measuring" : ""} · Scale ${(s.scale * 100).toFixed(0)}% · CPU ${s.cpuMs.toFixed(1)} ms · Textures ${s.textures} · FFT targets ~${s.fftMiB.toFixed(0)} MiB`;
     if (!this.gpuTimerSupported) {
       this.gpuLine.textContent = "GPU ms n/a (no EXT_disjoint_timer_query_webgl2)";
     } else if (!this.gpu) {

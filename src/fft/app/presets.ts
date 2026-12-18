@@ -13,6 +13,14 @@ export interface Preset {
 }
 
 export const PRESETS: Record<string, Preset> = {
+  midday: {
+    label: "Midday",
+    patch: {
+      waves: { windSpeed: 6.2, peakWavelength: 56 },
+      color: { waterColor: "#0c6e99", absorptionColor: "#0a0302", transmissionColor: "#2ff2d4" },
+      sky: { timeOfDay: 12.5, cloudCoverage: 0.36 },
+    },
+  },
   calmAzure: {
     label: "Vibrant Azure",
     patch: {

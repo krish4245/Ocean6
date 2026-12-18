@@ -10,6 +10,8 @@ export type GuiEvent =
   | { kind: "preset"; name: string }
   | { kind: "param"; path: string; value: number | boolean }
   | { kind: "pixelRatio"; value: number }
+  | { kind: "autoQuality"; value: boolean }
+  | { kind: "gpuTiming"; value: boolean }
   | { kind: "toggle"; id: "buoyancyProbes" | "wakeProbes"; value: boolean }
   | { kind: "sunShafts"; value: boolean };
 
@@ -60,18 +62,28 @@ export class Gui {
   private readonly sunShafts: HTMLInputElement;
   private readonly spray: HTMLInputElement;
   private readonly rain: HTMLInputElement;
+  private readonly autoQuality: HTMLInputElement;
+  private readonly gpuTiming: HTMLInputElement;
 
-  constructor(parent: HTMLElement, initial: OceanParams, initialPreset: string, dpr: number) {
+  constructor(parent: HTMLElement, initial: OceanParams, initialPreset: string, dpr: number, webgpuAvailable = false) {
     this.el = document.createElement("aside");
     this.el.className = "panel";
     this.el.dataset.testid = "panel";
     this.el.innerHTML = `
       <header class="panel-head">
         <div class="wordmark">FFT <em>OCEAN</em> <span class="dash">—</span> DEMO</div>
-        <div class="tagline">Clean-room FFT / JONSWAP ocean · three.js WebGL2</div>
+        <div class="tagline">WebGL2 active · WebGPU API ${webgpuAvailable ? "available" : "unavailable"}</div>
       </header>
       <div class="panel-body">
         <div class="pill" data-testid="rebuilding" hidden>Rebuilding Shaders…</div>
+        <label class="toggle-row" title="Benchmark at startup and reduce quality during sustained overload">
+          <span class="label">Automatic quality</span>
+          <input type="checkbox" class="toggle" data-testid="auto-quality" checked />
+        </label>
+        <label class="toggle-row" title="Optional GPU section timing adds measurement overhead">
+          <span class="label">GPU timings</span>
+          <input type="checkbox" class="toggle" data-testid="gpu-timing" />
+        </label>
         <label class="field">
           <span class="label">Quality</span>
           <span class="select-wrap"><select data-testid="quality"></select></span>
@@ -106,13 +118,9 @@ export class Gui {
           <span class="label">Rain</span>
           <input type="checkbox" class="toggle" data-testid="rain" />
         </label>
-        <label class="toggle-row is-disabled" title="WebGL2 is the only backend">
-          <span class="label">Force WebGL</span>
-          <input type="checkbox" class="toggle" data-testid="forceWebgl" checked disabled />
-        </label>
         <div class="field slider-field" data-slider="pixelRatio">
-          <div class="row"><span class="label">Pixel Ratio</span><span class="value" data-testid="pixelRatio-value"></span></div>
-          <input type="range" data-testid="pixelRatio" min="0.5" max="2" step="0.05" />
+          <div class="row"><span class="label">Maximum pixel ratio</span><span class="value" data-testid="pixelRatio-value"></span></div>
+          <input type="range" data-testid="pixelRatio" min="0.5" max="1.5" step="0.05" />
         </div>
       </div>
       <footer class="panel-foot">
@@ -131,6 +139,10 @@ export class Gui {
     }
     this.quality.value = initial.quality;
     this.quality.addEventListener("change", () => this.emit({ kind: "quality", tier: this.quality.value as QualityTier }));
+    this.autoQuality = this.el.querySelector('[data-testid="auto-quality"]') as HTMLInputElement;
+    this.autoQuality.addEventListener("change", () => this.emit({ kind: "autoQuality", value: this.autoQuality.checked }));
+    this.gpuTiming = this.el.querySelector('[data-testid="gpu-timing"]') as HTMLInputElement;
+    this.gpuTiming.addEventListener("change", () => this.emit({ kind: "gpuTiming", value: this.gpuTiming.checked }));
 
     this.preset = this.el.querySelector('[data-testid="preset"]') as HTMLSelectElement;
     for (const [name, p] of Object.entries(PRESETS)) {
@@ -221,6 +233,15 @@ export class Gui {
     this.pixelRatio.value = String(v);
     this.paintRange(this.pixelRatio);
     this.pixelRatioValue.textContent = `${v.toFixed(2)}×`;
+  }
+
+  setAutoQuality(on: boolean): void {
+    this.autoQuality.checked = on;
+  }
+
+  setGpuTiming(on: boolean, supported: boolean): void {
+    this.gpuTiming.checked = on;
+    this.gpuTiming.disabled = !supported;
   }
 
   setRebuilding(on: boolean): void {

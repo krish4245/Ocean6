@@ -23,10 +23,13 @@ export class Keys {
       this.down.add(e.key.toLowerCase());
     });
     target.addEventListener("keyup", (e) => this.down.delete(e.key.toLowerCase()));
-    target.addEventListener("blur", () => this.down.clear());
+    target.addEventListener("blur", () => this.clear());
   }
   has(k: string): boolean {
     return this.down.has(k);
+  }
+  clear(): void {
+    this.down.clear();
   }
 }
 
@@ -130,6 +133,11 @@ export class CameraRig {
 
   onModeChange(cb: (m: CameraMode) => void): void {
     this.modeListeners.push(cb);
+  }
+
+  clearInput(): void {
+    this.keys.clear();
+    this.dragging = false;
   }
 
   setMode(m: CameraMode): void {

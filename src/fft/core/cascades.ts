@@ -39,7 +39,7 @@ export interface CascadeLayout extends KBand {
 }
 
 /** Tile sides relative to maxScale = 1024. */
-const SIZES_STANDARD = [1024, 96, 9];
+const SIZES_STANDARD = [1024, 96, 9, 1.0];
 const SIZES_MAX = [1024, 48, 2.25];
 
 /**

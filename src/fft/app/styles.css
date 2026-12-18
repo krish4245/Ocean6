@@ -55,6 +55,31 @@ body {
 #ui {
   display: none !important;
 }
+#ui.is-open {
+  display: block !important;
+}
+#ui.is-open .card {
+  display: none;
+}
+#ui.is-open .panel {
+  top: 105px;
+}
+.performance-toggle {
+  position: absolute;
+  left: 18px;
+  bottom: 91px;
+  z-index: 36;
+  padding: 6px 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--panel-bg);
+  color: var(--text);
+  font: 11px var(--mono);
+  cursor: pointer;
+}
+.performance-toggle:focus-visible {
+  outline: 2px solid var(--accent-2);
+}
 #ui.is-hidden {
   opacity: 0;
   visibility: hidden;

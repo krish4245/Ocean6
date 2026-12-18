@@ -14,10 +14,11 @@ uniform vec3 cameraPosition;
 
 uniform vec2 uOrigin;      // snapped camera xz
 uniform float uBaseCell;
-uniform vec3 uSizes;       // cascade tile sides (unused slots = 1)
+uniform vec4 uSizes;       // cascade tile sides (unused slots = 1)
 uniform sampler2D uDisp0;
 uniform sampler2D uDisp1;
 uniform sampler2D uDisp2;
+uniform sampler2D uDisp3;
 
 // Wake field (h, ∂h/∂x, ∂h/∂z, foam) on a uWakeSize square whose min corner
 // is at uWakeOrigin; zero (with a soft border) outside it. uWakeSize = 0
@@ -58,6 +59,10 @@ vec3 sampleDisp(vec2 xz, float cell) {
 #if CASCADES > 2
   float w2 = fadeWeight(uSizes.z, dist) * (1.0 - smoothstep(uSizes.z / 8.0, uSizes.z / 2.0, cell));
   d += texture(uDisp2, xz / uSizes.z).xyz * w2;
+#endif
+#if CASCADES > 3
+  float w3 = fadeWeight(uSizes.w, dist) * (1.0 - smoothstep(uSizes.w / 8.0, uSizes.w / 2.0, cell));
+  d += texture(uDisp3, xz / uSizes.w).xyz * w3;
 #endif
   return d;
 }
