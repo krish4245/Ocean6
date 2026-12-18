@@ -28,6 +28,7 @@ The two manifest omissions are resolved using the [React Three Rapier license](h
 | @babel/types | 7.29.18 | MIT | Transitive |
 | @dimforge/rapier3d-compat | 0.12.0 | Apache-2.0 | Transitive |
 | @dimforge/rapier3d-compat | 0.19.2 | Apache-2.0 | Transitive |
+| @emnapi/runtime | 1.11.3 | MIT | Transitive |
 | @esbuild/aix-ppc64 | 0.28.2 | MIT | Transitive |
 | @esbuild/android-arm | 0.28.2 | MIT | Transitive |
 | @esbuild/android-arm64 | 0.28.2 | MIT | Transitive |
@@ -58,6 +59,36 @@ The two manifest omissions are resolved using the [React Three Rapier license](h
 | @floating-ui/dom | 1.8.0 | MIT | Transitive |
 | @floating-ui/react-dom | 2.1.9 | MIT | Transitive |
 | @floating-ui/utils | 0.2.12 | MIT | Transitive |
+| @gltf-transform/core | 4.5.1 | MIT | Direct |
+| @gltf-transform/extensions | 4.5.1 | MIT | Direct |
+| @gltf-transform/functions | 4.5.1 | MIT | Direct |
+| @img/colour | 1.1.0 | MIT | Transitive |
+| @img/sharp-darwin-arm64 | 0.35.6 | Apache-2.0 | Transitive |
+| @img/sharp-darwin-x64 | 0.35.6 | Apache-2.0 | Transitive |
+| @img/sharp-freebsd-wasm32 | 0.35.6 | Apache-2.0 | Transitive |
+| @img/sharp-libvips-darwin-arm64 | 1.3.5 | LGPL-3.0-or-later | Transitive |
+| @img/sharp-libvips-darwin-x64 | 1.3.5 | LGPL-3.0-or-later | Transitive |
+| @img/sharp-libvips-linux-arm | 1.3.5 | LGPL-3.0-or-later | Transitive |
+| @img/sharp-libvips-linux-arm64 | 1.3.5 | LGPL-3.0-or-later | Transitive |
+| @img/sharp-libvips-linux-ppc64 | 1.3.5 | LGPL-3.0-or-later | Transitive |
+| @img/sharp-libvips-linux-riscv64 | 1.3.5 | LGPL-3.0-or-later | Transitive |
+| @img/sharp-libvips-linux-s390x | 1.3.5 | LGPL-3.0-or-later | Transitive |
+| @img/sharp-libvips-linux-x64 | 1.3.5 | LGPL-3.0-or-later | Transitive |
+| @img/sharp-libvips-linuxmusl-arm64 | 1.3.5 | LGPL-3.0-or-later | Transitive |
+| @img/sharp-libvips-linuxmusl-x64 | 1.3.5 | LGPL-3.0-or-later | Transitive |
+| @img/sharp-linux-arm | 0.35.6 | Apache-2.0 | Transitive |
+| @img/sharp-linux-arm64 | 0.35.6 | Apache-2.0 | Transitive |
+| @img/sharp-linux-ppc64 | 0.35.6 | Apache-2.0 | Transitive |
+| @img/sharp-linux-riscv64 | 0.35.6 | Apache-2.0 | Transitive |
+| @img/sharp-linux-s390x | 0.35.6 | Apache-2.0 | Transitive |
+| @img/sharp-linux-x64 | 0.35.6 | Apache-2.0 | Transitive |
+| @img/sharp-linuxmusl-arm64 | 0.35.6 | Apache-2.0 | Transitive |
+| @img/sharp-linuxmusl-x64 | 0.35.6 | Apache-2.0 | Transitive |
+| @img/sharp-wasm32 | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later AND MIT | Transitive |
+| @img/sharp-webcontainers-wasm32 | 0.35.6 | Apache-2.0 | Transitive |
+| @img/sharp-win32-arm64 | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later | Transitive |
+| @img/sharp-win32-ia32 | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later | Transitive |
+| @img/sharp-win32-x64 | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later | Transitive |
 | @jridgewell/gen-mapping | 0.3.13 | MIT | Transitive |
 | @jridgewell/remapping | 2.3.5 | MIT | Transitive |
 | @jridgewell/resolve-uri | 3.1.3 | MIT | Transitive |
@@ -123,6 +154,7 @@ The two manifest omissions are resolved using the [React Three Rapier license](h
 | @types/babel__traverse | 7.28.0 | MIT | Transitive |
 | @types/draco3d | 1.4.10 | MIT | Transitive |
 | @types/estree | 1.0.11 | MIT | Transitive |
+| @types/ndarray | 1.1.0 | MIT | Transitive |
 | @types/offscreencanvas | 2019.7.3 | MIT | Transitive |
 | @types/react | 19.3.4 | MIT | Transitive |
 | @types/react-reconciler | 0.28.9 | MIT | Transitive |
@@ -132,6 +164,7 @@ The two manifest omissions are resolved using the [React Three Rapier license](h
 | @use-gesture/core | 10.3.1 | MIT | Transitive |
 | @use-gesture/react | 10.3.1 | MIT | Transitive |
 | @vitejs/plugin-react | 5.2.0 | MIT | Direct |
+| @webgpu/types | 0.1.74 | BSD-3-Clause | Direct |
 | assign-symbols | 1.0.0 | MIT | Transitive |
 | attr-accept | 2.2.5 | MIT | Transitive |
 | base64-js | 1.5.1 | MIT | Transitive |
@@ -146,9 +179,11 @@ The two manifest omissions are resolved using the [React Three Rapier license](h
 | cross-env | 7.0.3 | MIT | Transitive |
 | cross-spawn | 7.1.2 | MIT | Transitive |
 | csstype | 3.2.4 | MIT | Transitive |
+| cwise-compiler | 1.1.3 | MIT | Transitive |
 | debug | 4.4.3 | MIT | Transitive |
 | dequal | 2.0.3 | MIT | Transitive |
 | detect-gpu | 5.0.70 | MIT | Transitive |
+| detect-libc | 2.1.2 | Apache-2.0 | Transitive |
 | draco3d | 1.5.9 | Apache-2.0 | Transitive |
 | electron-to-chromium | 1.5.506 | ISC | Transitive |
 | esbuild | 0.28.2 | MIT | Transitive |
@@ -167,6 +202,8 @@ The two manifest omissions are resolved using the [React Three Rapier license](h
 | hls.js | 1.7.5 | Apache-2.0 | Transitive |
 | ieee754 | 1.2.1 | BSD-3-Clause | Transitive |
 | immediate | 3.0.6 | MIT | Transitive |
+| iota-array | 1.0.0 | MIT | Transitive |
+| is-buffer | 1.1.6 | MIT | Transitive |
 | is-extendable | 0.1.1 | MIT | Transitive |
 | is-extendable | 0.1.1 | MIT | Transitive |
 | is-extendable | 1.0.1 | MIT | Transitive |
@@ -178,6 +215,8 @@ The two manifest omissions are resolved using the [React Three Rapier license](h
 | js-tokens | 4.0.0 | MIT | Transitive |
 | jsesc | 3.1.0 | MIT | Transitive |
 | json5 | 2.2.3 | MIT | Transitive |
+| ktx-parse | 1.1.0 | MIT | Transitive |
+| ktx2-encoder | 0.6.0 | MIT | Direct |
 | leva | 0.10.1 | MIT | Direct |
 | lie | 3.3.0 | MIT | Transitive |
 | loose-envify | 1.4.0 | MIT | Transitive |
@@ -187,10 +226,15 @@ The two manifest omissions are resolved using the [React Three Rapier license](h
 | merge-value | 1.0.0 | MIT | Transitive |
 | meshline | 3.3.1 | MIT | Transitive |
 | meshoptimizer | 1.1.1 | MIT | Transitive |
+| meshoptimizer | 1.3.0 | MIT | Direct |
 | mixin-deep | 1.3.2 | MIT | Transitive |
 | ms | 2.1.3 | MIT | Transitive |
 | n8ao | 2.1.1 | ISC | Transitive |
 | nanoid | 3.3.20 | MIT | Transitive |
+| ndarray | 1.1.1 | MIT | Transitive |
+| ndarray-lanczos | 0.3.0 | MIT | Transitive |
+| ndarray-ops | 1.2.2 | MIT | Transitive |
+| ndarray-pixels | 5.2.0 | MIT | Transitive |
 | node-releases | 2.0.69 | MIT | Transitive |
 | object-assign | 4.1.1 | MIT | Transitive |
 | path-key | 3.1.1 | MIT | Transitive |
@@ -201,6 +245,7 @@ The two manifest omissions are resolved using the [React Three Rapier license](h
 | potpack | 1.0.2 | ISC | Transitive |
 | promise-worker-transferable | 1.0.4 | Apache-2.0 | Transitive |
 | prop-types | 15.8.1 | MIT | Transitive |
+| property-graph | 4.1.0 | MIT | Transitive |
 | react | 19.3.1 | MIT | Direct |
 | react-colorful | 5.9.0 | MIT | Transitive |
 | react-dom | 19.3.1 | MIT | Direct |
@@ -212,7 +257,9 @@ The two manifest omissions are resolved using the [React Three Rapier license](h
 | rollup | 4.71.0 | MIT | Transitive |
 | scheduler | 0.28.0 | MIT | Transitive |
 | semver | 6.3.2 | ISC | Transitive |
+| semver | 7.8.6 | ISC | Transitive |
 | set-value | 2.0.1 | MIT | Transitive |
+| sharp | 0.35.6 | Apache-2.0 | Direct |
 | shebang-command | 2.0.0 | MIT | Transitive |
 | shebang-regex | 3.0.0 | MIT | Transitive |
 | source-map-js | 1.3.0 | BSD-3-Clause | Transitive |
@@ -231,6 +278,7 @@ The two manifest omissions are resolved using the [React Three Rapier license](h
 | tslib | 2.9.1 | 0BSD | Transitive |
 | tunnel-rat | 0.1.2 | MIT | Transitive |
 | typescript | 5.9.3 | Apache-2.0 | Direct |
+| uniq | 1.0.1 | MIT | Transitive |
 | update-browserslist-db | 1.4.0 | MIT | Transitive |
 | use-sync-external-store | 1.7.0 | MIT | Transitive |
 | utility-types | 3.11.0 | MIT | Transitive |
@@ -238,6 +286,7 @@ The two manifest omissions are resolved using the [React Three Rapier license](h
 | vite | 7.3.8 | MIT | Direct |
 | webgl-constants | 1.1.1 | MIT (package LICENSE) | Transitive |
 | webgl-sdf-generator | 1.1.1 | MIT | Transitive |
+| wgsl_reflect | 1.6.0 | MIT | Direct |
 | which | 2.0.2 | ISC | Transitive |
 | yallist | 3.1.1 | ISC | Transitive |
 | zustand | 3.7.2 | MIT | Transitive |

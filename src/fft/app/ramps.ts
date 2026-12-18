@@ -5,73 +5,13 @@
  * `HullPhysics`.
  */
 import * as THREE from "three";
-
-export interface RampSurfaceSample {
-  /** World height (m) of the ramp deck at (x, z). */
-  y: number;
-  /** Forward upward slope dy/d(forward) along the launch axis. */
-  slope: number;
-  /** World unit launch direction X (-sin yaw). */
-  fwdX: number;
-  /** World unit launch direction Z (-cos yaw). */
-  fwdZ: number;
-  /** Normalised progress 0 (submerged entry) .. 1 (launch lip). */
-  u: number;
-  /** Scaled exit lip height (m). */
-  exitY: number;
-}
-
-export interface RampSampler {
-  sampleAt(x: number, z: number, out: RampSurfaceSample): boolean;
-}
-
-export interface RampPlacement {
-  x: number;
-  z: number;
-  /** Yaw in radians (0 launches along -Z, matching Ship heading). */
-  yaw: number;
-  /** Vertical scale multiplier (1.0 -> 4.0 m lip; 1.25 -> 5.0 m mega lip). */
-  heightScale?: number;
-}
-
-interface CompiledRamp {
-  x: number;
-  z: number;
-  yaw: number;
-  cos: number;
-  sin: number;
-  heightScale: number;
-  entryY: number;
-  exitY: number;
-}
-
-const RAMP_LENGTH = 19;
-const RAMP_WIDTH = 10;
-const BASE_ENTRY_Y = -0.68;
-const BASE_EXIT_Y = 4.05;
-const RAMP_RADIUS_SQ = (Math.hypot(RAMP_LENGTH * 0.5, RAMP_WIDTH * 0.5) + 1) ** 2;
-
-/** Arena of stunt ramps arranged around spawn (0, 0), starting with one dead ahead. */
-export const DEFAULT_RAMP_LAYOUT: readonly RampPlacement[] = [
-  { x: 0, z: -92, yaw: 0, heightScale: 1.0 },
-  { x: 0, z: -245, yaw: 0.04, heightScale: 1.18 },
-  { x: 105, z: -345, yaw: -0.62, heightScale: 1.12 },
-  { x: 235, z: -255, yaw: -2.18, heightScale: 1.0 },
-  { x: 235, z: -85, yaw: 3.02, heightScale: 1.08 },
-  { x: 135, z: 75, yaw: 2.38, heightScale: 1.0 },
-  { x: -115, z: 85, yaw: -2.35, heightScale: 1.05 },
-  { x: -195, z: -65, yaw: 0.35, heightScale: 1.0 },
-  { x: -145, z: -225, yaw: -0.22, heightScale: 1.26 },
-  { x: -175, z: -235, yaw: -0.22, heightScale: 0.95 },
-];
-
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
-}
-
-function rampCurveY(u: number, entryY: number, exitY: number): number {
-  return entryY + (exitY - entryY) * Math.pow(clamp01(u), 1.35);
-}
+import {
+  BASE_ENTRY_Y, BASE_EXIT_Y, RAMP_LENGTH, RAMP_WIDTH, DEFAULT_RAMP_LAYOUT,
+  compileRamps, rampCurveY, sampleRamps,
+  type CompiledRamp, type RampPlacement, type RampSampler, type RampSurfaceSample,
+} from "./rampSurface";
+export { DEFAULT_RAMP_LAYOUT } from "./rampSurface";
+export type { RampPlacement, RampSampler, RampSurfaceSample } from "./rampSurface";
 
 /** Crisp procedural painted deck texture with weathered planks + high-vis launch chevrons. */
 function makeRampDeckTexture(): THREE.CanvasTexture {
@@ -271,6 +211,7 @@ function buildBeaconGeometry(): THREE.BufferGeometry {
 
 export class WaterRamps extends THREE.Group implements RampSampler {
   private readonly ramps: CompiledRamp[];
+  readonly workerLayout: readonly RampPlacement[];
   private readonly deckMesh: THREE.InstancedMesh;
   private readonly railMesh: THREE.InstancedMesh;
   private readonly beaconMesh: THREE.InstancedMesh;
@@ -279,19 +220,8 @@ export class WaterRamps extends THREE.Group implements RampSampler {
   constructor(layout: readonly RampPlacement[] = DEFAULT_RAMP_LAYOUT) {
     super();
     this.name = "WaterRamps";
-    this.ramps = layout.map((r) => {
-      const s = r.heightScale ?? 1.0;
-      return {
-        x: r.x,
-        z: r.z,
-        yaw: r.yaw,
-        cos: Math.cos(r.yaw),
-        sin: Math.sin(r.yaw),
-        heightScale: s,
-        entryY: BASE_ENTRY_Y * s,
-        exitY: BASE_EXIT_Y * s,
-      };
-    });
+    this.workerLayout = layout;
+    this.ramps = compileRamps(layout);
 
     this.deckTex = makeRampDeckTexture();
     const deckGeo = buildRampDeckGeometry();
@@ -349,27 +279,7 @@ export class WaterRamps extends THREE.Group implements RampSampler {
   }
 
   sampleAt(x: number, z: number, out: RampSurfaceSample): boolean {
-    const halfL = RAMP_LENGTH * 0.5;
-    const halfW = RAMP_WIDTH * 0.5;
-    for (let i = 0; i < this.ramps.length; i++) {
-      const r = this.ramps[i]!;
-      const dx = x - r.x;
-      const dz = z - r.z;
-      if (dx * dx + dz * dz > RAMP_RADIUS_SQ) continue;
-      const lx = dx * r.cos - dz * r.sin;
-      const lz = dx * r.sin + dz * r.cos;
-      if (Math.abs(lx) > halfW || Math.abs(lz) > halfL) continue;
-      const u = clamp01((halfL - lz) / RAMP_LENGTH);
-      const rise = r.exitY - r.entryY;
-      out.y = r.entryY + rise * Math.pow(u, 1.35);
-      out.slope = (rise / RAMP_LENGTH) * 1.35 * Math.pow(Math.max(0.02, u), 0.35);
-      out.fwdX = -r.sin;
-      out.fwdZ = -r.cos;
-      out.u = u;
-      out.exitY = r.exitY;
-      return true;
-    }
-    return false;
+    return sampleRamps(this.ramps, x, z, out);
   }
 
   dispose(): void {

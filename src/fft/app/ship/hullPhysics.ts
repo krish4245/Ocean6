@@ -229,6 +229,49 @@ export class HullPhysics {
     Object.assign(this.previousOrientation, this.body.orientation);
   }
 
+  /** Compact state for transferring the solver between the worker and its render-side mirror. */
+  get stateSize(): number { return 28 + this.samples.length * 3; }
+
+  writeState(out: Float64Array): void {
+    const b = this.body, p = b.position, q = b.orientation, v = b.velocity, w = b.angularVelocity;
+    const a = this.previousPosition, r = this.previousOrientation;
+    out[0]=p.x; out[1]=p.y; out[2]=p.z;
+    out[3]=q.x; out[4]=q.y; out[5]=q.z; out[6]=q.w;
+    out[7]=v.x; out[8]=v.y; out[9]=v.z;
+    out[10]=w.x; out[11]=w.y; out[12]=w.z;
+    out[13]=a.x; out[14]=a.y; out[15]=a.z;
+    out[16]=r.x; out[17]=r.y; out[18]=r.z; out[19]=r.w;
+    out[20]=this.accumulator; out[21]=this.interpolation;
+    out[22]=Number(this.onRamp); out[23]=Number(this.airborne);
+    out[24]=this.inWaterCount; out[25]=this.onRampCount;
+    out[26]=this.lastLandingImpact; out[27]=this.landingSequence;
+    for (let i=0, j=28; i<this.samples.length; i++, j+=3) {
+      const s = this.samples[i]!;
+      out[j]=s.depth; out[j+1]=s.waterY; out[j+2]=s.force;
+    }
+  }
+
+  readState(src: Float64Array): void {
+    const b = this.body, p = b.position, q = b.orientation, v = b.velocity, w = b.angularVelocity;
+    const a = this.previousPosition, r = this.previousOrientation;
+    p.x=src[0]!; p.y=src[1]!; p.z=src[2]!;
+    q.x=src[3]!; q.y=src[4]!; q.z=src[5]!; q.w=src[6]!;
+    v.x=src[7]!; v.y=src[8]!; v.z=src[9]!;
+    w.x=src[10]!; w.y=src[11]!; w.z=src[12]!;
+    a.x=src[13]!; a.y=src[14]!; a.z=src[15]!;
+    r.x=src[16]!; r.y=src[17]!; r.z=src[18]!; r.w=src[19]!;
+    this.accumulator=src[20]!; this.interpolation=src[21]!;
+    this.onRamp=!!src[22]; this.airborne=!!src[23];
+    this.inWaterCount=src[24]!; this.onRampCount=src[25]!;
+    this.lastLandingImpact=src[26]!; this.landingSequence=src[27]!;
+    for (let i=0, j=28; i<this.samples.length; i++, j+=3) {
+      const s = this.samples[i]!;
+      s.depth=src[j]!; s.waterY=src[j+1]!; s.force=src[j+2]!;
+    }
+    b.clear();
+    this.refreshSamples();
+  }
+
   /** Update the samples' world positions from the body pose. */
   refreshSamples(): void {
     for (const s of this.samples) {

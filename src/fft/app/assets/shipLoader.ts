@@ -7,11 +7,12 @@
  * y = 0 (the waterline). The hull's bounds after normalisation are returned
  * as `dims` so the buoyancy columns (`HullPhysics`) match the visual.
  *
- * Meshopt is wired through a module import; this shipped GLB is plain.
+ * Meshopt is wired through a module import for the compressed center-console.
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import type { WebGPURenderer } from "three/webgpu";
 import type { HullDimensions } from "../ship/hullPhysics";
 
 export type ShipModelKind = "gltf" | "procedural";
@@ -36,8 +37,16 @@ export const SHIP_GLTF_URL = "/assets/speedboat.glb";
 export const CENTER_CONSOLE_GLTF_URL = "/assets/center-console-fishing-boat.glb";
 
 /** Load the optional CC0 center-console model without requiring named meshes. */
-export async function loadCenterConsoleGltf(): Promise<LoadedShip> {
-  const gltf = await makeGltfLoader().loadAsync(CENTER_CONSOLE_GLTF_URL);
+export async function loadCenterConsoleGltf(renderer: THREE.WebGLRenderer | WebGPURenderer): Promise<LoadedShip> {
+  const { createBasisLoader } = await import("./basisLoader");
+  const basis = createBasisLoader(renderer);
+  const loader = makeGltfLoader().setKTX2Loader(basis);
+  let gltf;
+  try {
+    gltf = await loader.loadAsync(CENTER_CONSOLE_GLTF_URL);
+  } finally {
+    basis.dispose();
+  }
   const root = gltf.scene;
   root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(root);

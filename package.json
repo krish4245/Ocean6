@@ -8,6 +8,8 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests",
+    "bench:physics": "node scripts/bench-physics.mjs",
+    "assets:boat": "node scripts/compress-boat.mjs",
     "licenses": "node scripts/list-licenses.mjs",
     "preview": "vite preview --host 0.0.0.0"
   },
@@ -24,9 +26,17 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@types/three": "^0.186.0",
     "@vitejs/plugin-react": "^5.0.0",
+    "@webgpu/types": "^0.1.74",
+    "ktx2-encoder": "^0.6.0",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.6",
     "typescript": "^5.9.3",
-    "vite": "^7.1.0"
+    "vite": "^7.1.0",
+    "wgsl_reflect": "^1.6.0"
   }
 }

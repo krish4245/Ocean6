@@ -1,18 +1,13 @@
-# Asset licenses
+# Asset credits
 
-All files under `public/assets/` are third-party work redistributed under the
-licenses below. Nothing here is required to be credited, but we do anyway.
+The following bundled assets have recorded CC0 1.0 sources. CC0 is described in the [public-domain dedication](https://creativecommons.org/publicdomain/zero/1.0/).
 
-| File | Source | Author | License |
-| --- | --- | --- | --- |
-| `speedboat.glb` | [Speedboat](https://www.innerscene.com/tools/library/3d-parts/speedboat-436b0fd0) | Innerscene original model | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
-| `kloppenheim_05_puresky_2k.hdr` | [Kloppenheim 05 (Pure Sky)](https://polyhaven.com/a/kloppenheim_05_puresky) | Greg Zaal and Jarod Guest | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
-| `models/galleon.glb` | [Pirate Ship](https://opengameart.org/content/pirate-ship-0) (`GalleonOGA.obj`), OpenGameArt | Daniel Quevedo | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
-| `models/palm-tall.glb` | [Nature Kit 2.1](https://kenney.nl/assets/nature-kit) (`tree_palmDetailedTall.glb`) | Kenney (www.kenney.nl) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
-| `models/palm-short.glb` | [Nature Kit 2.1](https://kenney.nl/assets/nature-kit) (`tree_palmDetailedShort.glb`) | Kenney (www.kenney.nl) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
-| `models/palm-bend.glb` | [Nature Kit 2.1](https://kenney.nl/assets/nature-kit) (`tree_palmBend.glb`) | Kenney (www.kenney.nl) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| File | Source |
+| --- | --- |
+| `center-console-fishing-boat.glb` | [Mint Center Console Fishing Boat](https://mint.gg/free-3d-models/center-console-fishing-boat) |
+| `speedboat.glb` | [Innerscene Speedboat](https://www.innerscene.com/tools/library/3d-parts/speedboat-436b0fd0) |
+| `kloppenheim_05_puresky_2k.hdr` | [Poly Haven Kloppenheim 05](https://polyhaven.com/a/kloppenheim_05_puresky) |
+| `models/palm-bend.glb`, `models/palm-short.glb`, `models/palm-tall.glb` | [Kenney Nature Kit](https://kenney.nl/assets/nature-kit) |
+| `models/galleon.glb` | [Daniel Quevedo, Pirate Ship](https://opengameart.org/content/pirate-ship-0) |
 
-## Modifications
-
-- `speedboat.glb` is used as a generic bowrider. The runtime rotates its +X bow toward the game engine's −Z forward axis, then scales the 6.96 m hull to the measured 7.66 m overall length while preserving the original materials.
-- The Kenney palms and galleon are unmodified `.glb` files from the clean-room ocean repository.
+The optional center-console model uses Meshopt geometry and KTX2/Basis textures. It is scaled and positioned at runtime. Its source is preserved in the project’s `assets-source/` directory. Basis attribution and its license are in `BASIS-NOTICES.md` and `BASIS-APACHE-2.0.txt`. Other bundled software notices are in `THIRD-PARTY-NOTICES.txt`.

@@ -24,4 +24,20 @@ const content = [
 ].join('\n');
 await mkdir(new URL('../docs/', import.meta.url), { recursive: true });
 await writeFile(new URL('../docs/dependency-licenses.md', import.meta.url), content);
+// Include the notices for libraries and adapted code used by the browser bundle.
+const notices = [
+  ['Three.js', 'node_modules/three/LICENSE'],
+  ['React', 'node_modules/react/LICENSE'],
+  ['React DOM', 'node_modules/react-dom/LICENSE'],
+  ['Meshoptimizer', 'node_modules/meshoptimizer/LICENSE.md'],
+  ['Vite', 'node_modules/vite/LICENSE.md'],
+  ['Adapted ocean engine', 'OCEAN_ENGINE_LICENSE.txt'],
+];
+const sections = [];
+for (const [name, path] of notices) {
+  sections.push(name + '\n' + '='.repeat(name.length) + '\n\n' +
+    (await readFile(new URL('../' + path, import.meta.url), 'utf8')).trim());
+}
+const noticeText = sections.join('\n\n').replace(/[ \t]+(?=\r?$)/gm, '');
+await writeFile(new URL('../public/assets/THIRD-PARTY-NOTICES.txt', import.meta.url), noticeText);
 console.log(`Recorded ${rows.length} dependency entries.`);

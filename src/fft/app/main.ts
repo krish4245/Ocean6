@@ -217,7 +217,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     }
     loadingBoat = true;
     try {
-      const boat = await loadCenterConsoleGltf();
+      const boat = await loadCenterConsoleGltf(renderer);
       rig.hull.setModel(boat.model, boat.dims, "gltf", boat.dispose);
     } catch (err) {
       console.warn(`Center-console model unavailable: ${String(err)}`);
@@ -872,12 +872,15 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     if (!document.hidden) scheduleRaf();
   });
   const frame = (): Promise<void> => new Promise((r) => frameWaiters.push(r));
-  const step = (dt: number, frames = 1): Promise<void> => {
-    if (driving) return Promise.reject(new Error("step: already driving"));
-    if (!(dt > 0) || !(frames >= 0)) return Promise.reject(new Error("step: dt must be > 0 and frames ≥ 0"));
+  const step = async (dt: number, frames = 1): Promise<void> => {
+    if (driving) throw new Error("step: already driving");
+    if (!(dt > 0) || !(frames >= 0)) throw new Error("step: dt must be > 0 and frames ≥ 0");
     driving = true;
     try {
-      for (let i = 0; i < frames; i++) tick(dt, dt * 1000, false);
+      for (let i = 0; i < frames; i++) {
+        tick(dt, dt * 1000, false);
+        await rig.hull.flushPhysics();
+      }
     } finally {
       driving = false;
       lastNow = performance.now();

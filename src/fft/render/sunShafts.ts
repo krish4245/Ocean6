@@ -38,6 +38,7 @@
  * an upgrade drops the hook.
  */
 import * as THREE from "three";
+import { createDisplayTarget } from "./displayTarget";
 import type { OceanParams } from "../core/params";
 import { NULL_TIMER, type GpuTimer } from "../gpu/gpuTimer";
 import { FullscreenPass } from "../gpu/passes/FullscreenPass";
@@ -92,23 +93,8 @@ export class SunShafts {
   private readonly tmp = new THREE.Vector3();
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
-    this.frame = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.UnsignedByteType,
-      format: THREE.RGBAFormat,
-      colorSpace: THREE.SRGBColorSpace,
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      generateMipmaps: false,
-      depthBuffer: true,
-      stencilBuffer: false,
-      samples: 4,
-    });
+    this.frame = createDisplayTarget(4);
     this.frame.texture.name = "SunShaftsFrame";
-    // Display-ready bytes, stored linearly: the MSAA renderbuffer and the
-    // resolve texture must agree on RGBA8 (three would otherwise pick
-    // SRGB8_ALPHA8 for one of them and the blit fails).
-    this.frame.texture.internalFormat = "RGBA8";
-    (this.frame as THREE.WebGLRenderTarget & { isXRRenderTarget: boolean }).isXRRenderTarget = true;
     const half = (name: string): THREE.WebGLRenderTarget => {
       const t = new THREE.WebGLRenderTarget(1, 1, {
         type: THREE.UnsignedByteType,

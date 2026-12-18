@@ -12,6 +12,7 @@ import { HullPhysics } from "./hullPhysics";
 import { ProbesOverlay } from "./probesOverlay";
 import { buildPredatorBoat } from "../assets/predatorBoat";
 import { BOAT_CONFIG } from "./config";
+import { PhysicsBridge } from "./physicsBridge";
 import type { PredatorRig } from "../assets/predatorBoat";
 
 export type ShipModelKind = "gltf" | "procedural";
@@ -20,6 +21,7 @@ export class Ship extends THREE.Group {
   /** Top speed, m/s. */
   static readonly CRUISE = HullPhysics.CRUISE;
   physics = new HullPhysics(BOAT_CONFIG);
+  private readonly physicsBridge = new PhysicsBridge(this.physics);
   /** The center-console visual, or an optional glTF replacement. */
   model: THREE.Object3D;
   modelKind: ShipModelKind = "procedural";
@@ -97,6 +99,7 @@ export class Ship extends THREE.Group {
     this.physics.reset(p.x, p.y, p.z, prev.heading);
     Object.assign(this.physics.body.velocity, prev.body.velocity);
     Object.assign(this.physics.body.angularVelocity, prev.body.angularVelocity);
+    this.physicsBridge.reset(this.physics);
     this.probes.setHull(this.physics);
     this.model.position.z = -this.physics.originShiftZ;
     this.add(this.model);
@@ -106,6 +109,17 @@ export class Ship extends THREE.Group {
   /** Rest at (x, y, z) facing `heading`. */
   reset(x: number, y: number, z: number, heading = 0): void {
     this.physics.reset(x, y, z, heading);
+    this.physicsBridge.reset(this.physics);
+    this.sync();
+  }
+
+  addVelocity(x: number, z: number): void {
+    this.physicsBridge.impulse(x, z);
+  }
+
+  /** Used by explicit stepping, where the caller needs the completed pose. */
+  async flushPhysics(): Promise<void> {
+    await this.physicsBridge.flush();
     this.sync();
   }
 
@@ -114,7 +128,7 @@ export class Ship extends THREE.Group {
     this.physics.throttle = throttle;
     this.physics.rudder = rudder;
     this.physics.brake = brake;
-    this.physics.step(dt, water, ramps);
+    if (!this.physicsBridge.advance(dt, water, ramps)) this.physics.step(dt, water, ramps);
     this.sync();
     this.probes.update();
     if (this.rigControls) {
@@ -149,6 +163,7 @@ export class Ship extends THREE.Group {
   }
 
   override dispose(): void {
+    this.physicsBridge.disable();
     this.disposeModel();
     this.probes.dispose();
   }

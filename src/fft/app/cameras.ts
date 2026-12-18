@@ -17,13 +17,13 @@ export interface HeightSampler {
 
 export class Keys {
   private readonly down = new Set<string>();
-  constructor(target: Window) {
+  constructor(target: Window, signal?: AbortSignal) {
     target.addEventListener("keydown", (e) => {
       if (isTyping(e)) return;
       this.down.add(e.key.toLowerCase());
-    });
-    target.addEventListener("keyup", (e) => this.down.delete(e.key.toLowerCase()));
-    target.addEventListener("blur", () => this.clear());
+    }, { signal });
+    target.addEventListener("keyup", (e) => this.down.delete(e.key.toLowerCase()), { signal });
+    target.addEventListener("blur", () => this.clear(), { signal });
   }
   has(k: string): boolean {
     return this.down.has(k);
@@ -39,6 +39,7 @@ function isTyping(e: KeyboardEvent): boolean {
 }
 
 export class CameraRig {
+  private readonly listeners = new AbortController();
   readonly camera: THREE.PerspectiveCamera;
   /** The ship; `hull` is the historical name the app and tests use. */
   readonly hull = new Ship();
@@ -82,7 +83,7 @@ export class CameraRig {
   ) {
     this.camera = new THREE.PerspectiveCamera(52, aspect, 0.5, 40000);
     this.camera.position.set(0, 14, 46);
-    this.keys = new Keys(window);
+    this.keys = new Keys(window, this.listeners.signal);
     this.orbit = new OrbitControls(this.camera, dom);
     this.orbit.target.set(0, 2, 0);
     this.orbit.enableDamping = true;
@@ -108,7 +109,7 @@ export class CameraRig {
         this.chasePosition.copy(this.camera.position);
         this.chaseVelocity.set(0, 0, 0);
       }
-    });
+    }, { signal: this.listeners.signal });
 
     dom.addEventListener("pointerdown", (e) => {
       if (this.mode !== "fly" && this.mode !== "boat") return;
@@ -116,7 +117,7 @@ export class CameraRig {
       this.lastX = e.clientX;
       this.lastY = e.clientY;
       dom.setPointerCapture?.(e.pointerId);
-    });
+    }, { signal: this.listeners.signal });
     dom.addEventListener("pointermove", (e) => {
       if (!this.dragging) return;
       const dx = e.clientX - this.lastX;
@@ -130,21 +131,21 @@ export class CameraRig {
         this.boatOrbitYaw -= dx * 0.004;
         this.boatOrbitPitch = THREE.MathUtils.clamp(this.boatOrbitPitch + dy * 0.003, -0.02, 0.65);
       }
-    });
+    }, { signal: this.listeners.signal });
     dom.addEventListener(
       "wheel",
       (e) => {
         if (this.mode !== "boat") return;
         this.boatChaseDist = THREE.MathUtils.clamp(this.boatChaseDist + e.deltaY * 0.01, 7.0, 24.0);
       },
-      { passive: true },
+      { passive: true, signal: this.listeners.signal },
     );
     const stop = (): void => {
       this.dragging = false;
     };
-    dom.addEventListener("pointerup", stop);
-    dom.addEventListener("pointercancel", stop);
-    dom.addEventListener("contextmenu", (e) => e.preventDefault());
+    dom.addEventListener("pointerup", stop, { signal: this.listeners.signal });
+    dom.addEventListener("pointercancel", stop, { signal: this.listeners.signal });
+    dom.addEventListener("contextmenu", (e) => e.preventDefault(), { signal: this.listeners.signal });
 
   }
 
@@ -155,6 +156,12 @@ export class CameraRig {
   clearInput(): void {
     this.keys.clear();
     this.dragging = false;
+  }
+
+  dispose(): void {
+    this.listeners.abort();
+    this.orbit.dispose();
+    this.hull.dispose();
   }
 
   setMode(m: CameraMode): void {
@@ -205,8 +212,7 @@ export class CameraRig {
     const h = this.hull;
     const fwdX = -Math.sin(h.heading);
     const fwdZ = -Math.cos(h.heading);
-    h.physics.body.velocity.x += fwdX * surgeSpeed;
-    h.physics.body.velocity.z += fwdZ * surgeSpeed;
+    h.addVelocity(fwdX * surgeSpeed, fwdZ * surgeSpeed);
   }
 
   update(dt: number): void {

@@ -1,0 +1,410 @@
+import * as THREE from 'three';
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
+import {
+  attribute, cameraPosition, color, exp, float, floor, fract, max, mix,
+  positionGeometry, positionLocal, positionWorld, pow, smoothstep, texture, transformNormalToView,
+  uniform, vec2, vec3, sin, cos, dot, clamp, reflect, length, uv,
+} from 'three/tsl';
+import { clipmapGeometry, snapCamera } from '../fft/render/clipmap';
+
+// Pool sizes and emission rates follow the selected quality tier.
+export const PARTICLE_BUDGETS = {
+  low: { foam: 300, spray: 32 },
+  medium: { foam: 700, spray: 96 },
+  high: { foam: 1200, spray: 192 },
+  ultra: { foam: 1800, spray: 256 },
+  max: { foam: 1800, spray: 256 },
+};
+
+// Inline arithmetic works on both shader backends. MaterialX's generated
+// functions can retain a WGSL body after a failed WebGPU startup, which the
+// GLSL builder cannot parse when the renderer falls back in the same tab.
+function cloudHash(p) {
+  const q = fract(p.mul(vec2(123.34, 456.21)));
+  const r = q.add(dot(q, q.add(45.32)));
+  return fract(r.x.mul(r.y));
+}
+
+function cloudNoise2d(p) {
+  const cell = floor(p), f = fract(p);
+  const t = f.mul(f).mul(vec2(3).sub(f.mul(2)));
+  const a = mix(cloudHash(cell), cloudHash(cell.add(vec2(1, 0))), t.x);
+  const b = mix(cloudHash(cell.add(vec2(0, 1))), cloudHash(cell.add(vec2(1, 1))), t.x);
+  return mix(a, b, t.y);
+}
+
+function cloudFractal(p) {
+  const turn = v => vec2(v.x.mul(0.8).add(v.y.mul(0.6)), v.y.mul(0.8).sub(v.x.mul(0.6))).mul(2.08).add(7.1);
+  const q = turn(p), r = turn(q);
+  return cloudNoise2d(p).mul(0.57).add(cloudNoise2d(q).mul(0.28)).add(cloudNoise2d(r).mul(0.15));
+}
+
+function detailNormal() {
+  const n = 128, data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const a = x / n * Math.PI * 2, b = y / n * Math.PI * 2, i = (y * n + x) * 4;
+    const dx = Math.cos(7*a+3*b)*0.35 + Math.cos(19*a-11*b)*0.22 + Math.cos(31*a+17*b)*0.13;
+    const dz = Math.cos(7*a+3*b)*0.15 - Math.cos(19*a-11*b)*0.18 + Math.cos(31*a+17*b)*0.12;
+    data[i] = Math.round(127.5 + dx * 120); data[i+1] = Math.round(127.5 + dz * 120);
+    data[i+2] = 255; data[i+3] = 255;
+  }
+  const tex = new THREE.DataTexture(data, n, n);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true; tex.needsUpdate = true;
+  return tex;
+}
+
+/** TSL materials use the same displacement and slope textures written by the FFT. */
+export class CinematicOcean {
+  constructor(sim) {
+    this.sim = sim;
+    this.origin = uniform(new THREE.Vector2());
+    this.clock = uniform(0);
+    this.sun = uniform(new THREE.Vector3(0, 1, 0));
+    this.horizon = uniform(new THREE.Color());
+    this.zenith = uniform(new THREE.Color());
+    this.sunColor = uniform(new THREE.Color());
+    this.deep = uniform(new THREE.Color());
+    this.trans = uniform(new THREE.Color());
+    this.absorption = uniform(new THREE.Color());
+    this.depth = uniform(32);
+    this.fresnelF0 = uniform(0.02);
+    this.sssStrength = uniform(1.65);
+    this.sssPower = uniform(2.9);
+    this.foamGain = uniform(1);
+    this.foamThreshold = uniform(0.78);
+    this.cover = uniform(0.36);
+    this.rain = uniform(0);
+    this.wind = uniform(new THREE.Vector2(1, 0));
+    this.detail = detailNormal();
+    this.dispNodes = sim.cascades.map(c => texture(c.displacement));
+    this.normalNodes = sim.cascades.map(c => texture(c.normals[c.current]));
+
+    const local = positionLocal.xz;
+    const world = local.add(this.origin);
+    const distance = length(local);
+    const seam = attribute('seam', 'vec2');
+    const wavePhase = (p, w) => dot(p, vec2(w.x, w.z)).mul(w.k).sub(this.clock.mul(w.omega)).add(w.phase);
+    const displacementAt = (p) => {
+      let d = vec3(0);
+      if (sim.gerstner) {
+        for (const w of sim.gerstner) {
+          const phase = wavePhase(p, w);
+          const fade = float(1).sub(smoothstep(8 * Math.PI / w.k, 24 * Math.PI / w.k, distance));
+          const h = sin(phase).mul(w.amplitude).mul(fade), dxy = cos(phase).mul(w.amplitude * w.chop).mul(fade);
+          d = d.add(vec3(dxy.mul(w.x), h, dxy.mul(w.z)));
+        }
+        return d;
+      }
+      sim.cascades.forEach((c, i) => {
+        const fade = float(1).sub(smoothstep(c.size * 4, c.size * 12, distance));
+        d = d.add(this.dispNodes[i].sample(p.div(c.size)).xyz.mul(fade));
+      });
+      return d;
+    };
+    // Odd seam vertices use the average of their two coarse neighbours.
+    const displacement = sim.gerstner ? displacementAt(world)
+      : displacementAt(world.add(seam)).add(displacementAt(world.sub(seam))).mul(0.5);
+    const water = new MeshStandardNodeMaterial({ roughness: 0.24, metalness: 0.04 });
+    water.positionNode = vec3(local.x.add(displacement.x), displacement.y, local.y.add(displacement.z));
+    const xz = positionWorld.xz;
+    const viewDistance = cameraPosition.distance(positionWorld);
+    let slope = vec2(0), foam = float(0);
+    if (sim.gerstner) {
+      for (const w of sim.gerstner) {
+        const phase = wavePhase(xz, w);
+        const fade = float(1).sub(smoothstep(4 * Math.PI / w.k, 16 * Math.PI / w.k, viewDistance));
+        slope = slope.add(vec2(w.x, w.z).mul(cos(phase).mul(w.amplitude * w.k).mul(fade)));
+        foam = max(foam, smoothstep(0.65, 0.95, sin(phase).mul(w.amplitude * w.k * w.chop)).mul(fade).mul(0.35));
+      }
+    }
+    sim.cascades.forEach((c, i) => {
+      const fade = float(1).sub(smoothstep(c.size * 4, c.size * 12, viewDistance));
+      const s = this.normalNodes[i].sample(xz.div(c.size));
+      slope = slope.add(s.xy.mul(fade));
+      const crestFoam = float(1).sub(smoothstep(this.foamThreshold.sub(0.2), this.foamThreshold.add(0.04), s.w));
+      foam = max(foam, max(s.z, crestFoam).mul(fade));
+    });
+    const detailFade = float(1).sub(smoothstep(18, 95, viewDistance));
+    const ripple = sin(dot(xz, this.wind).mul(4.6).add(this.clock.mul(2.4))).mul(0.045)
+      .add(cos(dot(xz, vec2(-0.58, 0.81)).mul(9.1).sub(this.clock.mul(3.1))).mul(0.025));
+    slope = slope.add(this.wind.mul(ripple).mul(detailFade));
+    const d1 = texture(this.detail, xz.div(18).add(this.wind.mul(this.clock).mul(0.017))).xy.mul(2).sub(1);
+    const rotated = vec2(xz.x.mul(0.8).add(xz.y.mul(0.6)), xz.y.mul(0.8).sub(xz.x.mul(0.6)));
+    const d2 = texture(this.detail, rotated.div(7.3).sub(this.wind.yx.mul(this.clock).mul(0.023))).xy.mul(2).sub(1);
+    slope = slope.add(d1.mul(0.15).add(d2.mul(0.075)).mul(detailFade));
+    // Expanding rings perturb nearby water normals during rain.
+    const rainGrid = xz.mul(0.85), rainCell = floor(rainGrid);
+    const rainLocal = fract(rainGrid).sub(0.5);
+    const rainSeed = fract(sin(dot(rainCell, vec2(127.1, 311.7))).mul(43758.5453));
+    const rainPhase = fract(this.clock.mul(1.15).add(rainSeed));
+    const rainRadius = length(rainLocal);
+    const ring = float(1).sub(smoothstep(0.015, 0.075, rainRadius.sub(rainPhase.mul(0.48)).abs()))
+      .mul(float(1).sub(rainPhase)).mul(float(1).sub(smoothstep(0.38, 0.49, rainRadius)));
+    slope = slope.add(rainLocal.div(max(rainRadius, 0.001)).mul(ring).mul(this.rain).mul(detailFade).mul(0.12));
+    const normal = vec3(slope.x.negate(), 1, slope.y.negate()).normalize();
+    const view = cameraPosition.sub(positionWorld).normalize();
+    const fresnel = pow(float(1).sub(clamp(dot(normal, view), 0, 1)), 5)
+      .mul(float(1).sub(this.fresnelF0)).add(this.fresnelF0);
+    const ray = reflect(view.negate(), normal);
+    const sky = mix(this.horizon, this.zenith, smoothstep(0.0, 0.8, ray.y));
+    const halfVector = view.add(this.sun).normalize();
+    // Wind-aligned facet widths form a broad glitter path. Distant unresolved
+    // waves widen the lobe as their individual slopes disappear.
+    const facet = halfVector.sub(normal);
+    const along = dot(facet, vec3(this.wind.x, 0, this.wind.y));
+    const across = dot(facet, vec3(this.wind.y.negate(), 0, this.wind.x));
+    const blur = smoothstep(35, 400, viewDistance);
+    const glint = exp(along.div(float(0.15).add(blur.mul(0.1))).pow2()
+      .add(across.div(float(0.08).add(blur.mul(0.08))).pow2()).negate()).mul(0.7);
+    const crest = smoothstep(0.0, 0.8, positionWorld.y);
+    const opticalDepth = this.depth.mul(float(1).sub(crest.mul(0.92)));
+    const deepTint = this.deep.mul(exp(this.absorption.mul(opticalDepth.negate())));
+    const shallow = exp(opticalDepth.mul(-0.18)).mul(0.08).add(crest.mul(0.16));
+    water.colorNode = mix(mix(deepTint, this.trans, shallow), color('#d4e4df'), clamp(foam.mul(this.foamGain), 0, 1));
+    water.normalNode = transformNormalToView(normal);
+    water.roughnessNode = mix(float(0.20), float(0.38), smoothstep(90, 900, viewDistance));
+    const backlight = pow(max(dot(view.negate(), this.sun), 0), this.sssPower);
+    const scatter = this.trans.mul(crest).mul(backlight).mul(this.sssStrength).mul(0.18);
+    water.emissiveNode = sky.mul(fresnel).mul(0.8)
+      .add(this.sunColor.mul(glint).mul(fresnel.add(0.15))).add(scatter);
+    const geometry = clipmapGeometry(32, 7, 1);
+    geometry.computeVertexNormals();
+    this.surface = new THREE.Mesh(geometry, water);
+    this.surface.name = 'Spectral ocean';
+    this.surface.frustumCulled = false;
+
+    const dir = positionWorld.sub(cameraPosition).normalize();
+    const mu = clamp(dot(dir, this.sun), 0, 1);
+    const skyBase = mix(this.horizon, this.zenith, smoothstep(-0.02, 0.72, dir.y));
+    const cloudPos = vec2(dir.x, dir.z).div(max(dir.y, 0.06)).mul(1.45)
+      .add(vec2(this.clock.mul(0.006), 0));
+    const cloudNoise = cloudFractal(cloudPos);
+    const clouds = smoothstep(float(0.65).sub(this.cover.mul(0.7)), float(0.90).sub(this.cover.mul(0.7)), cloudNoise)
+      .mul(smoothstep(0.025, 0.17, dir.y));
+    const cloudLight = mix(color('#91a6bf'), this.sunColor.mul(1.35), pow(mu, 4).mul(0.65).add(0.25));
+    const skyCol = mix(skyBase, cloudLight, clouds.mul(0.92))
+      .add(this.sunColor.mul(pow(mu, 35)).mul(0.22))
+      .add(this.sunColor.mul(smoothstep(0.99955, 0.9999, mu)).mul(3));
+    const skyMaterial = new MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false });
+    skyMaterial.colorNode = skyCol;
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(18000, 32, 16), skyMaterial);
+    this.sky.frustumCulled = false;
+    this.sky.renderOrder = -100;
+    this.group = new THREE.Group();
+    this.group.add(this.surface, this.sky);
+  }
+
+  setLook(params) {
+    const t = params.sky.timeOfDay;
+    const y = Math.sin((t - 6) / 12 * Math.PI);
+    const horizontal = Math.sqrt(Math.max(0, 1 - y * y));
+    this.sun.value.set(horizontal * Math.sin(2.75), y, horizontal * Math.cos(2.75)).normalize();
+    const day = THREE.MathUtils.smoothstep(y, -0.15, 0.25);
+    const warm = 1 - THREE.MathUtils.smoothstep(y, 0.02, 0.35);
+    this.horizon.value.set('#5b7194').lerp(new THREE.Color('#b8dbe9').lerp(new THREE.Color('#efab78'), warm), day);
+    this.zenith.value.set('#182641').lerp(new THREE.Color('#4280b9').lerp(new THREE.Color('#766d95'), warm), day);
+    this.sunColor.value.set('#f9e3b6').lerp(new THREE.Color('#ff8c46'), warm).multiplyScalar(params.sun.intensity);
+    this.deep.value.set(params.color.waterColor);
+    this.trans.value.set(params.color.transmissionColor);
+    this.absorption.value.set(params.color.absorptionColor);
+    this.depth.value = params.color.depth;
+    this.fresnelF0.value = ((params.fresnel.iorRatio - 1) / (params.fresnel.iorRatio + 1)) ** 2;
+    this.sssStrength.value = params.sss.intensity;
+    this.sssPower.value = params.sss.power;
+    this.foamGain.value = params.foam.enabled ? params.foam.crestStrength / 2 : 0;
+    this.foamThreshold.value = params.foam.threshold;
+    this.cover.value = params.sky.cloudCoverage;
+    this.rain.value = params.weather.rainEnabled && params.quality !== 'low'
+      ? params.weather.rain : 0;
+    this.wind.value.set(Math.cos(params.waves.windDirection), Math.sin(params.waves.windDirection));
+  }
+
+  update(camera, time) {
+    const [x, z] = snapCamera(camera.position.x, camera.position.z, 1);
+    this.origin.value.set(x, z);
+    this.surface.position.set(x, 0, z);
+    this.sky.position.copy(camera.position);
+    this.clock.value = time;
+    this.sim.cascades.forEach((c, i) => { this.normalNodes[i].value = c.normals[c.current]; });
+  }
+
+  dispose() {
+    this.surface.geometry.dispose(); this.surface.material.dispose();
+    this.sky.geometry.dispose(); this.sky.material.dispose(); this.detail.dispose();
+  }
+}
+
+/** A small instanced plume provides the distant vessel's smoke on both backends. */
+export class GpuSmoke {
+  constructor() {
+    this.time = uniform(0);
+    const count = 64;
+    const phase = new THREE.InstancedBufferAttribute(new Float32Array(count), 1);
+    const geometry = new THREE.SphereGeometry(1, 6, 4);
+    for (let i = 0; i < count; i++) phase.setX(i, i / count);
+    geometry.setAttribute('aPhase', phase);
+    const t = fract(this.time.mul(0.035).add(attribute('aPhase', 'float')));
+    const material = new MeshBasicNodeMaterial({ color: 0x35383b, transparent: true, depthWrite: false });
+    // positionLocal already includes the instance transform. Build from the
+    // original sphere vertices so scaling cannot move the plume's origin.
+    material.positionNode = positionGeometry.mul(t.mul(3.8).add(0.12))
+      .add(vec3(95, 0, -570))
+      .add(vec3(t.mul(t).mul(-13), t.mul(30).add(4.7), cos(attribute('aPhase', 'float').mul(42)).mul(t).mul(3).add(2.6)));
+    material.opacityNode = sin(t.mul(Math.PI)).mul(0.12);
+    this.mesh = new THREE.InstancedMesh(geometry, material, count);
+    this.mesh.frustumCulled = false;
+  }
+  update(time) { this.time.value = time; }
+  dispose() { this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
+}
+
+/** Ballistic droplets are animated in the vertex stage from pooled spawn data. */
+export class GpuSpray {
+  constructor(capacity = 256) {
+    this.capacity = capacity;
+    this.activeCapacity = capacity;
+    this.cursor = 0;
+    this.carry = 0;
+    this.landing = 0;
+    this.time = uniform(0);
+    this.size = uniform(1);
+    this.birth = new THREE.InstancedBufferAttribute(new Float32Array(capacity).fill(-100), 1);
+    this.life = new THREE.InstancedBufferAttribute(new Float32Array(capacity).fill(1), 1);
+    this.velocity = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+    this.spawnPosition = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+    const geometry = new THREE.SphereGeometry(0.06, 5, 3);
+    geometry.setAttribute('aBirth', this.birth);
+    geometry.setAttribute('aLife', this.life);
+    geometry.setAttribute('aVelocity', this.velocity);
+    geometry.setAttribute('aSpawn', this.spawnPosition);
+    const age = clamp(this.time.sub(attribute('aBirth', 'float')), 0, 2);
+    const life = attribute('aLife', 'float');
+    const fade = float(1).sub(smoothstep(0.35, 1, age.div(life)));
+    const material = new MeshBasicNodeMaterial({ color: 0xe0efee, transparent: true, depthWrite: false });
+    material.positionNode = positionGeometry.mul(fade).mul(this.size).add(attribute('aSpawn', 'vec3'))
+      .add(attribute('aVelocity', 'vec3').mul(age))
+      .add(vec3(0, age.mul(age).mul(-4.905), 0));
+    material.opacityNode = fade.mul(0.75);
+    this.mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 4;
+    this.seed = 31415;
+  }
+  random() { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 4294967296; }
+  spawn(x, y, z, vx, vy, vz, time, life) {
+    const i = this.cursor++ % this.activeCapacity;
+    this.spawnPosition.setXYZ(i, x, y, z);
+    this.birth.setX(i, time);
+    this.life.setX(i, life);
+    this.velocity.setXYZ(i, vx, vy, vz);
+  }
+  update(dt, time, ship, water, visible, quality = 'ultra', options = {}) {
+    this.activeCapacity = Math.min(this.capacity, (PARTICLE_BUDGETS[quality] || PARTICLE_BUDGETS.low).spray);
+    this.mesh.count = this.activeCapacity;
+    this.mesh.visible = visible;
+    this.time.value = time;
+    this.size.value = options.size ?? 1;
+    if (!visible) { this.landing = ship.physics.landingSequence; return; }
+    let changed = false;
+    const speed = Math.abs(ship.speed), s = Math.sin(ship.heading), c = Math.cos(ship.heading);
+    if (!ship.physics.airborne && speed > 3) {
+      this.carry += dt * Math.min(this.activeCapacity / 0.8, Math.min(70, speed * 3) * (options.density ?? 1));
+      const count = Math.floor(this.carry);
+      this.carry -= count;
+      const y = water.heightAt(ship.position.x, ship.position.z) + 0.12;
+      for (let j = 0; j < count; j++) {
+        const side = this.random() < 0.5 ? -1 : 1, out = 1 + this.random() * 3;
+        const along = ship.length * (0.20 + this.random() * 0.22);
+        this.spawn(ship.position.x - s * along + c * side * ship.beam * 0.42, y,
+          ship.position.z - c * along - s * side * ship.beam * 0.42,
+          c * side * out + s * 1.5, 0.8 + this.random() * 2.8, -s * side * out + c * 1.5, time, 0.3 + this.random() * 0.5);
+      }
+      changed = count > 0;
+    }
+    if (this.landing !== ship.physics.landingSequence) {
+      this.landing = ship.physics.landingSequence;
+      const impact = Math.min(14, ship.physics.lastLandingImpact);
+      const drops = Math.min(this.activeCapacity, Math.round(impact * 11 * (options.density ?? 1)));
+      for (let j = 0; j < drops; j++) {
+        const a = this.random() * Math.PI * 2, v = 1 + this.random() * impact * 0.4;
+        this.spawn(ship.position.x, ship.position.y + 0.12, ship.position.z,
+          Math.cos(a) * v, 1 + this.random() * impact * 0.6, Math.sin(a) * v, time, 0.6 + this.random() * 0.7);
+      }
+      changed = true;
+    }
+    if (changed) this.spawnPosition.needsUpdate = this.birth.needsUpdate = this.life.needsUpdate = this.velocity.needsUpdate = true;
+  }
+  dispose() { this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
+}
+
+/** Surface foam uses instanced quads; birth time and fading are evaluated on the GPU. */
+export class GpuFoamTrail {
+  constructor(capacity = 1400) {
+    this.capacity = capacity;
+    this.cursor = 0;
+    this.carry = 0;
+    this.seed = 2911;
+    this.time = uniform(0);
+    this.birth = new THREE.InstancedBufferAttribute(new Float32Array(capacity).fill(-100), 1);
+    this.life = new THREE.InstancedBufferAttribute(new Float32Array(capacity).fill(1), 1);
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    geometry.rotateX(-Math.PI / 2);
+    geometry.setAttribute('aBirth', this.birth);
+    geometry.setAttribute('aLife', this.life);
+    const n = 64, data = new Uint8Array(n * n * 4);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = (y * n + x) * 4;
+      const r = Math.hypot((x + 0.5) / n * 2 - 1, (y + 0.5) / n * 2 - 1);
+      const noise = (Math.sin(x * 1.8 + Math.cos(y * 0.7) * 3) * Math.cos(y * 1.4 + x * 0.5) + 1) * 0.5;
+      data[i] = data[i+1] = data[i+2] = 255;
+      data[i+3] = Math.round(255 * Math.max(0, 1 - r) * (0.5 + 0.5 * noise));
+    }
+    this.map = new THREE.DataTexture(data, n, n);
+    this.map.needsUpdate = true;
+    this.map.magFilter = this.map.minFilter = THREE.LinearFilter;
+    const age = this.time.sub(attribute('aBirth', 'float')).div(attribute('aLife', 'float'));
+    const fade = float(1).sub(smoothstep(0.15, 1, age));
+    const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, color: 0xcce2df });
+    material.opacityNode = texture(this.map, uv()).a.mul(fade).mul(0.85);
+    this.mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 3;
+    this.matrix = new THREE.Matrix4();
+    this.position = new THREE.Vector3();
+    this.scale = new THREE.Vector3();
+    this.rotation = new THREE.Quaternion();
+    this.hide = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < capacity; i++) this.mesh.setMatrixAt(i, this.hide);
+  }
+  random() { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 4294967296; }
+  update(dt, time, ship, sampler, visible, quality = 'ultra') {
+    const capacity = Math.min(this.capacity, (PARTICLE_BUDGETS[quality] || PARTICLE_BUDGETS.low).foam);
+    this.mesh.count = capacity;
+    this.mesh.visible = visible;
+    this.time.value = time;
+    if (!visible || ship.physics.airborne || Math.abs(ship.speed) < 2) return;
+    this.carry += dt * Math.min(capacity / 20, Math.abs(ship.speed) * 4);
+    const count = Math.floor(this.carry);
+    this.carry -= count;
+    if (!count) return;
+    const fx = -Math.sin(ship.heading), fz = -Math.cos(ship.heading);
+    const rx = Math.cos(ship.heading), rz = -Math.sin(ship.heading);
+    for (let j = 0; j < count; j++) {
+      const i = this.cursor++ % capacity;
+      const aft = -ship.length * (0.48 + this.random() * 0.26);
+      const side = (this.random() < 0.5 ? -1 : 1) * ship.beam * (0.1 + this.random() * 0.4);
+      const x = ship.position.x + fx * aft + rx * side, z = ship.position.z + fz * aft + rz * side;
+      this.position.set(x, sampler.heightAt(x, z) + 0.08, z);
+      const size = 0.45 + this.random() * 0.9;
+      this.scale.set(size, 1, size * (0.8 + this.random() * 0.8));
+      this.matrix.compose(this.position, this.rotation, this.scale);
+      this.mesh.setMatrixAt(i, this.matrix);
+      this.birth.setX(i, time);
+      this.life.setX(i, 10 + this.random() * 10);
+    }
+    this.mesh.instanceMatrix.needsUpdate = this.birth.needsUpdate = this.life.needsUpdate = true;
+  }
+  dispose() { this.mesh.geometry.dispose(); this.mesh.material.dispose(); this.map.dispose(); }
+}

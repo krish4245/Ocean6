@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/fft/app/main.ts", "src/fft/vite-env.d.ts"]
+  "include": ["src/fft/app/main.ts", "src/fft/vite-env.d.ts", "src/cinematic/**/*.ts"]
 }
