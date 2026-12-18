@@ -9,6 +9,7 @@ import { hasHeightReadback } from "../render/cascadeTextures";
 import { Ocean } from "../render/ocean";
 import { ReefSeafloor } from "../render/reef";
 import { SunShafts } from "../render/sunShafts";
+import { CinematicPost } from "../render/cinematicPost";
 import { Underwater } from "../render/underwater";
 import { loadCenterConsoleGltf } from "./assets/shipLoader";
 import { buildPredatorBoat } from "./assets/predatorBoat";
@@ -275,6 +276,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   const underwater = new Underwater();
   scene.add(underwater.mesh);
   const sunShafts = new SunShafts(renderer);
+  const cinematicPost = new CinematicPost(renderer);
   // Endless 3D coral reef, boulders, and caustics seafloor (active on high+ tiers or underwater).
   const reef = new ReefSeafloor();
   reef.setParams(params);
@@ -312,6 +314,8 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     if (key === "m" && !e.repeat) {
       const muted = audio.toggleMute();
       showToast(muted ? "Audio Muted" : "Audio On");
+    } else if (key === "p" && !e.repeat) {
+      audio.setPaused(document.hidden || rig.photoMode);
     } else if (key === "g" && !e.repeat) {
       dynamicColors = !dynamicColors;
       showToast(dynamicColors ? "Dynamic Colors: ON" : "Dynamic Colors: OFF");
@@ -353,7 +357,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   await loading.next();
   ocean.update(rig.camera, 0, 0);
   renderer.compile(scene, rig.camera);
-  renderer.render(scene, rig.camera);
+  cinematicPost.render(scene, rig.camera, ocean.sky.sunDirection, 0, 0, false, 0, 0, "high", false);
   await nextFrame();
 
   // UI.
@@ -563,7 +567,8 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     }
     // Wall-clock seconds: the sim applies `waves.animationSpeed` itself
     // (evolvePass / oceanCpu), so it must not be applied here as well.
-    simTime += dt;
+    const simDt = rig.photoMode ? 0 : dt;
+    simTime += simDt;
     const t0 = performance.now();
     renderer.info.reset();
     gpuTimer.poll();
@@ -573,12 +578,12 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     rig.hull.probes.visible = probesOn && boat;
     const probeCentre = boat ? rig.hull.position : rig.camera.position;
     // Read back last frame's displacement strictly over the hull footprint.
-    if (boat || probes.visible) {
+    if ((boat || probes.visible) && !rig.photoMode) {
       watch.mark("hull height readback");
       buoyancy.update(probeCentre.x, probeCentre.z, boat ? rig.hull.physics.footprintRadius : 0);
     }
     rig.update(dt);
-    if (boat) {
+    if (boat && !rig.photoMode) {
       const h = rig.hull;
       const act = activities.update(dt, simTime, h.position.x, h.position.y, h.position.z);
       if (act.ringsHit > 0) {
@@ -597,7 +602,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
       stunts.updateHudState(rig.nitro, -relAngle, act.nearestDist, act.nearestLabel);
       stunts.update(dt, h.physics, rig.lastWaterHeight);
       audio.update(dt, h.speed, h.physics.throttle, h.physics.body.angularVelocity.x);
-    } else {
+    } else if (!rig.photoMode) {
       activities.update(dt, simTime, rig.camera.position.x, rig.camera.position.y, rig.camera.position.z);
       stunts.updateHudState(1, 0, 0, "");
     }
@@ -636,8 +641,8 @@ async function boot(loading: LoadingOverlay): Promise<void> {
       }
     }
     watch.mark("ocean simulation");
-    ocean.update(rig.camera, simTime, dt);
-    foamTrail.update(dt, simTime, rig.hull, sim.cascades, params.quality, renderer.domElement.height, boat && !isUnderwater);
+    ocean.update(rig.camera, simTime, simDt);
+    foamTrail.update(simDt, simTime, rig.hull, sim.cascades, params.quality, renderer.domElement.height, boat && !isUnderwater);
     bowSheet.update(rig.hull, rig.lastWaterHeight, simTime, boat && !isUnderwater);
     if (rig.mode === "boat") {
       const h = rig.hull;
@@ -684,7 +689,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     ocean.material.setUnderwater(isUnderwater);
     watch.mark("spray");
     gpuTimer.begin("spray");
-    sprayFrame.dt = dt;
+    sprayFrame.dt = simDt;
     sprayFrame.params = params;
     sprayFrame.cascades = sim.cascades;
     sprayFrame.hidden = isUnderwater;
@@ -703,7 +708,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     if (params.weather.rain > 0 && params.weather.rainEnabled) {
       watch.mark("rain");
       gpuTimer.begin("rain");
-      rainFrame.dt = dt;
+      rainFrame.dt = simDt;
       rainFrame.t = simTime;
       rainFrame.params = params;
       rainFrame.hidden = isUnderwater;
@@ -766,7 +771,13 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     // Above water the reef is drawn through the water refraction pass; keep it
     // hidden in the main pass to avoid duplicate draw calls, showing it directly underwater.
     reef.visible = isUnderwater;
-    if (sunShafts.active) {
+    if (boat && !isUnderwater) {
+      watch.mark("cinematic scene and grade");
+      gpuTimer.begin("water");
+      cinematicPost.render(scene, rig.camera, ocean.sky.sunDirection, simTime, simDt, rig.boosting && !rig.photoMode,
+        rig.hull.physics.landingSequence, rig.hull.physics.lastLandingImpact, params.quality, rig.photoMode);
+      gpuTimer.end();
+    } else if (sunShafts.active) {
       watch.mark("sun shafts + scene render");
       sunShafts.render(scene, rig.camera, gpuTimer);
     } else {
@@ -857,7 +868,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     nextFrameAt = 0;
     budget.resetTiming();
     rig.clearInput();
-    audio.setPaused(document.hidden);
+    audio.setPaused(document.hidden || rig.photoMode);
     if (!document.hidden) scheduleRaf();
   });
   const frame = (): Promise<void> => new Promise((r) => frameWaiters.push(r));

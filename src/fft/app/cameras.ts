@@ -47,6 +47,8 @@ export class CameraRig {
   mode: CameraMode = "orbit";
   /** Rechargeable Nitro reserve (0..1) and active pad surge timer. */
   nitro = 1.0;
+  photoMode = false;
+  boosting = false;
   private turboTimer = 0;
   private readonly orbit: OrbitControls;
   private readonly keys: Keys;
@@ -66,6 +68,11 @@ export class CameraRig {
   private readonly tmpEuler = new THREE.Euler();
   private readonly tmpFwd = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
+  private readonly chasePosition = new THREE.Vector3();
+  private readonly chaseVelocity = new THREE.Vector3();
+  private shake = 0;
+  private shakeTime = 0;
+  private lastLanding = 0;
 
   constructor(
     private readonly dom: HTMLElement,
@@ -91,6 +98,16 @@ export class CameraRig {
       if (e.key.toLowerCase() === "c" && this.mode === "boat" && !e.repeat) {
         this.boatCamView = ((this.boatCamView + 1) % 3) as 0 | 1 | 2;
       }
+      if (e.key.toLowerCase() === "p" && this.mode === "boat" && !e.repeat) {
+        this.photoMode = !this.photoMode;
+        const dir = this.camera.getWorldDirection(this.tmpFwd);
+        this.yaw = Math.atan2(-dir.x, -dir.z);
+        this.pitch = Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1));
+        this.keys.clear();
+        this.dom.closest("#app")?.classList.toggle("photo-mode", this.photoMode);
+        this.chasePosition.copy(this.camera.position);
+        this.chaseVelocity.set(0, 0, 0);
+      }
     });
 
     dom.addEventListener("pointerdown", (e) => {
@@ -106,7 +123,7 @@ export class CameraRig {
       const dy = e.clientY - this.lastY;
       this.lastX = e.clientX;
       this.lastY = e.clientY;
-      if (this.mode === "fly") {
+      if (this.mode === "fly" || this.photoMode) {
         this.yaw -= dx * 0.003;
         this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.003, -1.4, 1.4);
       } else if (this.mode === "boat") {
@@ -143,6 +160,10 @@ export class CameraRig {
   setMode(m: CameraMode): void {
     if (m === this.mode) return;
     this.mode = m;
+    if (this.photoMode) {
+      this.photoMode = false;
+      this.dom.closest("#app")?.classList.remove("photo-mode");
+    }
     this.orbit.enabled = m === "orbit";
     this.hull.visible = m === "boat";
     if (m === "fly") {
@@ -156,6 +177,9 @@ export class CameraRig {
       this.boatOrbitYaw = 0.08;
       this.boatOrbitPitch = 0.16;
       this.camera.position.set(Math.sin(0.08) * 11.5, 3.6, Math.cos(0.08) * 11.5);
+      this.chasePosition.copy(this.camera.position);
+      this.chaseVelocity.set(0, 0, 0);
+      this.lastLanding = this.hull.physics.landingSequence;
       this.lookTarget.set(0, 1.1, -3);
     } else {
       this.orbit.target.set(this.hull.position.x, 2, this.hull.position.z);
@@ -191,7 +215,7 @@ export class CameraRig {
       this.orbit.update();
       return;
     }
-    if (this.mode === "fly") {
+    if (this.mode === "fly" || this.photoMode) {
       const speed = (k.has("shift") ? 60 : 20) * dt;
       const q = this.camera.quaternion.setFromEuler(this.tmpEuler.set(this.pitch, this.yaw, 0, "YXZ"));
       const fwd = this.tmpFwd.set(0, 0, -1).applyQuaternion(q);
@@ -212,6 +236,7 @@ export class CameraRig {
     const rawThrottle = (k.has("w") || k.has("arrowup") ? 1 : 0) - (k.has("s") || k.has("arrowdown") ? 1 : 0);
     if (this.turboTimer > 0) this.turboTimer = Math.max(0, this.turboTimer - dt);
     const manualBoost = k.has("shift") && rawThrottle > 0 && this.nitro > 0.02;
+    this.boosting = this.turboTimer > 0 || manualBoost;
     if (manualBoost) {
       this.nitro = Math.max(0, this.nitro - dt * 0.22);
     } else {
@@ -252,14 +277,33 @@ export class CameraRig {
       this.boatOrbitYaw = THREE.MathUtils.lerp(this.boatOrbitYaw, rudder * -0.14, Math.min(1, dt * 2.2));
       this.boatOrbitPitch = THREE.MathUtils.lerp(this.boatOrbitPitch, 0.16, Math.min(1, dt * 2.0));
     }
-    const baseDist = this.boatCamView === 1 ? this.boatChaseDist * 1.45 : this.boatChaseDist;
+    const baseDist = this.boatChaseDist;
     const dist = baseDist + speedRatio * 1.8;
     const angle = h.heading + this.boatOrbitYaw;
     const horiz = Math.cos(this.boatOrbitPitch) * dist;
-    const vert = Math.sin(this.boatOrbitPitch) * dist + 1.5;
+    const vert = this.boatCamView === 1 ? 1.05 + dist * 0.035 : Math.sin(this.boatOrbitPitch) * dist + 1.5;
     const ideal = this.tmpFwd.set(Math.sin(angle) * horiz, vert, Math.cos(angle) * horiz).add(h.position);
-    ideal.y = Math.max(ideal.y, this.lastWaterHeight + 2.2);
-    this.camera.position.lerp(ideal, Math.min(1, dt * 5.5));
+    ideal.y = Math.max(ideal.y, this.lastWaterHeight + (this.boatCamView === 1 ? 0.9 : 2.2));
+    // Feed forward the boat's motion, then critically damp the remaining error.
+    ideal.x += h.physics.body.velocity.x * 0.16;
+    ideal.z += h.physics.body.velocity.z * 0.16;
+    const omega = 8, decay = Math.exp(-omega * dt);
+    for (const axis of ["x", "y", "z"] as const) {
+      const error = this.chasePosition[axis] - ideal[axis];
+      const c = this.chaseVelocity[axis] + omega * error;
+      this.chasePosition[axis] = ideal[axis] + (error + c * dt) * decay;
+      this.chaseVelocity[axis] = (this.chaseVelocity[axis] - omega * c * dt) * decay;
+    }
+    if (this.lastLanding !== h.physics.landingSequence) {
+      this.lastLanding = h.physics.landingSequence;
+      this.shake = Math.min(0.22, h.physics.lastLandingImpact * 0.018);
+    }
+    this.shakeTime += dt;
+    this.shake *= Math.exp(-dt * 5);
+    this.camera.position.copy(this.chasePosition);
+    const vibration = speedRatio * 0.012 + this.shake;
+    this.camera.position.x += Math.sin(this.shakeTime * 31) * vibration;
+    this.camera.position.y += Math.sin(this.shakeTime * 43 + 0.7) * vibration;
     const aheadX = h.position.x - Math.sin(h.heading) * 3.5;
     const aheadZ = h.position.z - Math.cos(h.heading) * 3.5;
     this.lookTarget.lerp(this.tmpRight.set(aheadX, trackBaseY + 1.15, aheadZ), Math.min(1, dt * 7.5));

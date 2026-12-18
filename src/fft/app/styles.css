@@ -45,6 +45,10 @@ body {
   touch-action: none;
 }
 
+#app.photo-mode > :not(#canvas) {
+  display: none !important;
+}
+
 #ui {
   position: absolute;
   inset: 0;
