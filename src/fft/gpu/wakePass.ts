@@ -78,7 +78,7 @@ export class WakePass {
       uHullHalf: { value: new THREE.Vector2(8, 3) },
       uSpeedFactor: { value: 0 },
       uDraft: { value: opts.draft ?? 1.0 },
-      uFoamDecay: { value: opts.foamDecay ?? 3.8 },
+      uFoamDecay: { value: opts.foamDecay ?? 12 },
     });
   }
 

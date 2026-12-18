@@ -17,6 +17,8 @@ import { Buoyancy } from "./buoyancy";
 import { RainSystem, type RainFrame } from "./rain/rainSystem";
 import { SpraySystem, type SprayBowSource, type SprayFrame } from "./spray/spraySystem";
 import { Wake } from "./wake";
+import { FoamTrail } from "./fx/foamTrail";
+import { BowSheet } from "./fx/bowSheet";
 import { CameraRig, MODE_INDEX, type CameraMode } from "./cameras";
 import { BoatAudio } from "./audio";
 import { OceanActivities } from "./activities";
@@ -227,6 +229,9 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   });
   const wake = new Wake(renderer);
   scene.add(wake.debug);
+  const foamTrail = new FoamTrail();
+  const bowSheet = new BowSheet();
+  scene.add(foamTrail.points, bowSheet);
   // Spray (spec §1.14): crest + bow particles, drawn after the water.
   const spray = new SpraySystem(renderer);
   scene.add(spray.points);
@@ -238,6 +243,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     watch.modeChanged(m);
     if (m !== "boat") {
       wake.reset();
+      foamTrail.reset();
       ocean.material.setWake(null);
     }
     spray.reset();
@@ -631,6 +637,8 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     }
     watch.mark("ocean simulation");
     ocean.update(rig.camera, simTime, dt);
+    foamTrail.update(dt, simTime, rig.hull, sim.cascades, params.quality, renderer.domElement.height, boat && !isUnderwater);
+    bowSheet.update(rig.hull, rig.lastWaterHeight, simTime, boat && !isUnderwater);
     if (rig.mode === "boat") {
       const h = rig.hull;
       wakeTimer += dt;
