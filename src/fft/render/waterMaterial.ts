@@ -51,6 +51,7 @@ export class WaterMaterial extends THREE.RawShaderMaterial {
         uBaseCell: { value: 1 },
         uSizes: { value: new THREE.Vector4(1, 1, 1, 1) },
         uChoppiness: { value: 1 },
+        uWindDir: { value: new THREE.Vector2(1, 0) },
         uDisp0: { value: blackTex() },
         uDisp1: { value: blackTex() },
         uDisp2: { value: blackTex() },
@@ -109,6 +110,7 @@ export class WaterMaterial extends THREE.RawShaderMaterial {
   setParams(p: OceanParams): void {
     const u = this.uniforms;
     (u.uChoppiness as THREE.IUniform).value = p.waves.choppiness;
+    ((u.uWindDir as THREE.IUniform).value as THREE.Vector2).set(Math.cos(p.waves.windDirection), Math.sin(p.waves.windDirection));
     (u.uWaterColor as THREE.IUniform).value = toLinear(p.color.waterColor);
     (u.uAbsorption as THREE.IUniform).value = toLinear(p.color.absorptionColor);
     (u.uTransmission as THREE.IUniform).value = toLinear(p.color.transmissionColor);

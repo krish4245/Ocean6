@@ -257,13 +257,12 @@ export class Sky {
     this.fog.color.value.set(fog.color);
     this.fog.near.value = fog.near;
     this.fog.far.value = fog.far;
-    if (this.photographicTexture && this.sunDirection.y > 0.26) {
+    // The photographed sky is useful only near its captured sun elevation.
+    // Keep the requested solar position authoritative for the water and lights.
+    if (this.photographicTexture && Math.abs(this.sunDirection.y - this.photographicSunDirection.y) < 0.06) {
       const hdr = this.photographicSunDirection;
       const simAz = Math.atan2(this.sunDirection.x, this.sunDirection.z);
       const hdrAz = Math.atan2(hdr.x, hdr.z);
-      const yElev = hdr.y;
-      const simHoriz = Math.sqrt(Math.max(0, 1 - yElev * yElev));
-      this.sunDirection.set(simHoriz * Math.sin(simAz), yElev, simHoriz * Math.cos(simAz)).normalize();
       this.skyYaw.value = hdrAz - simAz;
       this.usePhotographicSky.value = 1;
     } else {

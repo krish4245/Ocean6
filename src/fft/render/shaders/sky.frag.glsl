@@ -28,7 +28,9 @@ vec2 equirectUv(vec3 dir) {
 float cloudFbm(vec2 p) {
   float a = valueNoise(p) * 0.65;
   p = CLOUD_ROT * p * 2.13 + vec2(13.7, 29.3);
-  return a + valueNoise(p) * 0.35;
+  a += valueNoise(p) * 0.25;
+  p = CLOUD_ROT * p * 2.07 + vec2(8.1, 19.2);
+  return a + valueNoise(p) * 0.10;
 }
 
 // Curved Earth cloud shell projection so clouds recede naturally to the horizon.
@@ -89,8 +91,9 @@ void main() {
     float dens = cumulusDensity(p, uCloudCoverage, uCloudTime);
     if (dens > 0.002) {
       vec2 sunStep = normalize(uSunDir.xz + vec2(1e-4, 0.0));
-      float dSun1 = cumulusDensity(p + sunStep * 0.65, uCloudCoverage, uCloudTime);
-      float sunTrans = exp(-dSun1 * 2.4);
+      float dSun1 = cumulusDensity(p + sunStep * 0.45, uCloudCoverage, uCloudTime);
+      float dSun2 = cumulusDensity(p + sunStep * 1.35, uCloudCoverage, uCloudTime);
+      float sunTrans = exp(-(dSun1 * 0.7 + dSun2 * 0.5) * 2.4);
       float powder = 1.0 - exp(-dens * 3.2);
       float mie = pow(saturate1(mu), 8.0) * 0.65 + pow(saturate1(mu), 36.0) * 1.25;
 

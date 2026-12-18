@@ -1,0 +1,5 @@
+# Phase 1 · Water and atmosphere
+
+The existing Tessendorf/JONSWAP FFT, camera-centred clipmap, persistent whitecaps, refraction, Fresnel reflection and sky cubemap remain in use. Water now combines two rotated, wind-advected detail-normal samples with a wind-aligned half-vector glitter distribution. Screen-space derivatives widen unresolved facets in the distance. The Midday preset uses a deeper teal, and the initial scene holds that preset until a user switches it. Blue Hour is available alongside Midday and Golden Sunset in the preset panel. Cloud noise and sunward cloud lighting have additional samples. The photographic sky is used only near its captured sun elevation so it cannot move the requested sun.
+
+Tune `waves.windDirection`, `waves.choppiness`, `color`, `sss`, `sky`, and `sun` in the panel. High and Ultra enable SSR when `fresnel.ssr` is on. Cloud volume is approximated by projected noise, with a pair of light probes. No visual or GPU timing was verified because the saved local-browser permission blocks the requested capture. Typecheck, unit tests and the production build pass. Phase 2 covers the boat and physics.

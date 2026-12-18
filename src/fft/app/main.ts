@@ -263,7 +263,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   });
   const varietyOrder = ["calmAzure", "sunset", "viceNeon", "emeraldLagoon", "tropics", "fairWeather", "foggy", "storm"].filter((n) => PRESET_NAMES.includes(n));
   const dynamicCycleStopPresets = ["calmAzure", "tropics", "sunset", "viceNeon", "emeraldLagoon"];
-  let dynamicColors = true;
+  let dynamicColors = false;
   let dynamicPhase = 0;
   let dynamicTimer = 0;
   const dynColA = new THREE.Color();

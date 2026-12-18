@@ -32,6 +32,7 @@ uniform vec2 uResolution;
 
 uniform vec4 uSizes;
 uniform float uChoppiness;
+uniform vec2 uWindDir;
 uniform sampler2D uDeriv0;
 uniform sampler2D uDeriv1;
 uniform sampler2D uDeriv2;
@@ -120,8 +121,10 @@ vec2 capillarySlopes(vec2 xz, float t, float dist) {
   if (fade <= 0.001) return vec2(0.0);
 
   if (uHasWaterNormals > 0.5) {
-    vec2 nA = texture(uWaterNormals, xz / 18.0 + vec2(t * 0.016, -t * 0.011)).xy * 2.0 - 1.0;
-    return nA * (0.20 * fade);
+    vec2 nA = texture(uWaterNormals, xz / 18.0 + uWindDir * t * 0.017).xy * 2.0 - 1.0;
+    mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+    vec2 nB = texture(uWaterNormals, rot * xz / 7.3 - uWindDir.yx * t * 0.023).xy * 2.0 - 1.0;
+    return (nA * 0.16 + transpose(rot) * nB * 0.085) * fade;
   }
 
   vec2 d1 = vec2(0.86, 0.51);
@@ -332,8 +335,16 @@ void main() {
   //    no broad sun halo away from the glint path, so the sparkle is kept
   //    tight and the halo faint; both scale with the Fresnel term (the
   //    glint is a reflection).
-  float sparkle = pow(nDotH, mix(512.0, 96.0, far)) * mix(0.24, 0.16, far);
-  float halo = pow(nDotH, 32.0) * 0.09;
+  // The half-vector slope distribution follows the wind. Pixel derivatives
+  // widen unresolved facets to reduce distant glitter shimmer.
+  vec3 wind = vec3(uWindDir.x, 0.0, uWindDir.y);
+  vec3 tangent = normalize(wind - n * dot(n, wind));
+  vec3 bitangent = normalize(cross(n, tangent));
+  vec2 slope = vec2(dot(hv, tangent), dot(hv, bitangent)) / max(nDotH, 0.08);
+  float variance = min(0.12, dot(fwidth(n), fwidth(n)) * 0.25);
+  vec2 rough = sqrt(vec2(0.0030, 0.0090) + variance + far * 0.009);
+  float sparkle = exp(-dot(slope / rough, slope / rough)) * 0.32;
+  float halo = pow(nDotH, 24.0) * 0.075;
   vec3 specular = sunCol * (sparkle + halo) * (0.3 + 4.0 * fresnel);
   // Moon glitter path: a broader lobe than the sun's (the disc is dim, the
   // eye is dark-adapted) so it reads as a band across the sea.

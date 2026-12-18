@@ -17,8 +17,17 @@ export const PRESETS: Record<string, Preset> = {
     label: "Midday",
     patch: {
       waves: { windSpeed: 6.2, peakWavelength: 56 },
-      color: { waterColor: "#0c6e99", absorptionColor: "#0a0302", transmissionColor: "#2ff2d4" },
+      color: { waterColor: "#075b70", absorptionColor: "#0a0302", transmissionColor: "#31d9bf" },
       sky: { timeOfDay: 12.5, cloudCoverage: 0.36 },
+    },
+  },
+  blueHour: {
+    label: "Blue Hour",
+    patch: {
+      sky: { timeOfDay: 18.6, cloudCoverage: 0.32 },
+      color: { waterColor: "#123853", transmissionColor: "#347d86" },
+      fog: { color: "#536782", near: 500, far: 2600 },
+      sun: { intensity: 1.1 },
     },
   },
   calmAzure: {
@@ -164,7 +173,7 @@ export const PRESETS: Record<string, Preset> = {
 
 export const PRESET_NAMES = Object.keys(PRESETS);
 /** The preset the app boots into. */
-export const INITIAL_PRESET = "calmAzure";
+export const INITIAL_PRESET = "midday";
 
 /** Apply a deep-partial patch onto a copy of `base`. */
 export function applyPatch(base: OceanParams, patch: DeepPartial<OceanParams>): OceanParams {

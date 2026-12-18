@@ -155,7 +155,7 @@ export const DEFAULT_PARAMS: OceanParams = {
   sun: { intensity: 2.0 },
   sky: { timeOfDay: 15.2, cloudCoverage: 0.36 },
   // Cubemap reflections + full 3D reef refraction stay active; ray-marched SSR is opt-in for High+ tiers.
-  fresnel: { iorRatio: 1.333, refractionStrength: 0.14, ssr: false },
+  fresnel: { iorRatio: 1.333, refractionStrength: 0.14, ssr: true },
   underwater: { sunShafts: true },
   spray: { enabled: true, density: 0.85, size: 0.82 },
   // Dry by default; the wet presets (Storm, Foggy) turn it up.
