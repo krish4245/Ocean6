@@ -22,6 +22,7 @@
 import { boxInertia, eulerFromQuat, RigidBody, vec3, type Vec3 } from "../../core/rigidbody";
 import type { RampSampler, RampSurfaceSample } from "../ramps";
 import { halfBeamFraction, keelDepthFraction } from "./hullShape";
+import { BOAT_CONFIG } from "./config";
 
 export interface HeightSampler {
   heightAt(x: number, z: number): number;
@@ -66,8 +67,7 @@ export interface HullPhysicsOptions extends Partial<HullDimensions> {
 }
 
 const G = 9.81;
-const MAX_SUBSTEP = 1 / 60;
-const RAMP_SUBSTEP = 1 / 120;
+const FIXED_STEP = 1 / BOAT_CONFIG.physicsHz;
 
 /** Body z of each station as a fraction of the hull length (aft positive). */
 const STATION_Z = [0.4, 0.2, 0, -0.2, -0.4];
@@ -104,6 +104,13 @@ export class HullPhysics {
   airborne = false;
   inWaterCount = 0;
   onRampCount = 0;
+  /** Interpolation fraction and the most recent water landing, in m/s. */
+  interpolation = 0;
+  landingSequence = 0;
+  lastLandingImpact = 0;
+  readonly previousPosition = vec3();
+  readonly previousOrientation = { x: 0, y: 0, z: 0, w: 1 };
+  private accumulator = 0;
   private readonly tmpRamp: RampSurfaceSample = { y: 0, slope: 0, fwdX: 0, fwdZ: -1, u: 0, exitY: 4 };
   private readonly rho: number;
   private readonly heaveDamping: number;
@@ -209,7 +216,17 @@ export class HullPhysics {
     this.body.reset(vec3(x, y, z), heading);
     this.throttle = 0;
     this.rudder = 0;
+    this.brake = 0;
+    this.accumulator = this.interpolation = 0;
+    this.airborne = this.onRamp = false;
+    this.lastLandingImpact = 0;
+    this.savePrevious();
     this.refreshSamples();
+  }
+
+  private savePrevious(): void {
+    Object.assign(this.previousPosition, this.body.position);
+    Object.assign(this.previousOrientation, this.body.orientation);
   }
 
   /** Update the samples' world positions from the body pose. */
@@ -223,26 +240,28 @@ export class HullPhysics {
   }
 
   /**
-   * Advance by `dt` seconds. Water heights are sampled once at the start
-   * (they only change per frame anyway); the body is sub-stepped.
+   * Advance on a fixed 120 Hz clock. The render pose interpolates between
+   * adjacent steps. Water readback is sampled once per rendered frame.
    */
   step(dt: number, water: HeightSampler, ramps?: RampSampler): void {
     if (!(dt > 0)) return;
     this.refreshSamples();
-    let nearRamp = false;
     for (const s of this.samples) {
       s.waterY = water.heightAt(s.world.x, s.world.z);
-      if (ramps && ramps.sampleAt(s.world.x, s.world.z, this.tmpRamp)) nearRamp = true;
     }
-    const maxStep = nearRamp ? RAMP_SUBSTEP : MAX_SUBSTEP;
-    const n = Math.max(1, Math.ceil(dt / maxStep));
-    const h = dt / n;
-    for (let i = 0; i < n; i++) this.substep(h, ramps);
+    this.accumulator += Math.min(dt, BOAT_CONFIG.maxFrameDelta);
+    while (this.accumulator + 1e-9 >= FIXED_STEP) {
+      this.savePrevious();
+      this.substep(FIXED_STEP, ramps);
+      this.accumulator = Math.max(0, this.accumulator - FIXED_STEP);
+    }
+    this.interpolation = this.accumulator / FIXED_STEP;
   }
 
   private substep(dt: number, ramps?: RampSampler): void {
     const body = this.body;
     const rho = this.rho;
+    const wasAirborne = this.airborne;
     body.applyForce(vec3(0, -body.mass * G, 0));
 
     // Buoyancy + wave damping at each column, plus solid stunt-ramp deck support.
@@ -255,6 +274,7 @@ export class HullPhysics {
       s.world.x = w.x;
       s.world.y = w.y;
       s.world.z = w.z;
+      const previousDepth = s.depth;
       const depth = Math.min(s.height, Math.max(0, s.waterY - w.y));
       s.depth = depth;
       let f = rho * G * s.area * depth;
@@ -265,6 +285,10 @@ export class HullPhysics {
         // Ease the damping in over the first half metre so a point touching
         // down does not kick.
         f -= c * vy * Math.min(1, depth / 0.5);
+        // A short, capped impulse on newly wetted columns represents impact.
+        if (previousDepth <= 0 && vy < -BOAT_CONFIG.slamThreshold) {
+          f += Math.min(sampleMass * G * 12, rho * s.area * vy * vy * BOAT_CONFIG.slamStrength);
+        }
       }
 
       if (ramps && ramps.sampleAt(w.x, w.z, this.tmpRamp)) {
@@ -293,6 +317,14 @@ export class HullPhysics {
     this.onRampCount = rampCount;
     this.onRamp = rampCount > 0;
     this.airborne = waterCount === 0 && rampCount === 0;
+    if (wasAirborne && waterCount > 0) {
+      this.lastLandingImpact = Math.max(0, -body.velocity.y);
+      this.landingSequence++;
+      const noseDown = Math.max(0, -this.pitch);
+      const loss = Math.min(0.65, BOAT_CONFIG.landingPenalty * noseDown * Math.min(1, this.lastLandingImpact / 6));
+      body.velocity.x *= 1 - loss;
+      body.velocity.z *= 1 - loss;
+    }
 
     // Hydrodynamic drag in body space (quadratic), thrust and rudder.
     const vb = body.worldToLocalDir(body.velocity);
@@ -307,9 +339,16 @@ export class HullPhysics {
     const dragScaleFwd = this.airborne ? 0.08 : 1.0;
     const dragScaleLat = this.airborne ? 0.12 : 1.0;
     const brakeDrag = !this.airborne && this.brake > 0 ? this.brake * this.thrust * 1.8 * Math.sign(fwdSpeed) : 0;
-    const fz = -(thrust - this.dragForward * dragScaleFwd * fwdSpeed * Math.abs(fwdSpeed) - brakeDrag);
+    const fz = this.dragForward * dragScaleFwd * fwdSpeed * Math.abs(fwdSpeed) + brakeDrag;
     const fx = -this.dragLateral * dragScaleLat * vb.x * Math.abs(vb.x);
     body.applyForce(body.localToWorldDir(vec3(fx, 0, fz)));
+    // Outboard thrust acts below and aft of the centre of mass.
+    if (thrust !== 0) {
+      const steer = clamp(this.rudder, -1, 1) * 0.22;
+      const force = body.localToWorldDir(vec3(thrust * Math.sin(steer), 0, -thrust * Math.cos(steer)));
+      const mount = body.localToWorld(vec3(0, -this.dims.draft * 0.45, this.dims.length * 0.48));
+      body.applyForceAt(force, mount);
+    }
 
     const wb = body.worldToLocalDir(body.angularVelocity);
     const I = body.inertia;

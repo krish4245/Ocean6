@@ -7,6 +7,7 @@
  *   bow toward −Z, stern toward +Z, starboard +X, waterline y = 0.
  */
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { HullDimensions } from "../ship/hullPhysics";
 import type { LoadedShip } from "./shipLoader";
 
@@ -15,6 +16,40 @@ export interface PredatorRig {
   wheel: THREE.Object3D;
   throttles: THREE.Object3D;
   outboards: THREE.Object3D[];
+  crew: THREE.Object3D[];
+  flexible: THREE.Object3D[];
+  flames: THREE.Object3D[];
+}
+
+/** Batch sibling meshes with the same material, leaving moving groups intact. */
+function mergeStaticMeshes(parent: THREE.Object3D): void {
+  const groups = new Map<THREE.Material, THREE.Mesh[]>();
+  for (const child of parent.children) {
+    if (!(child instanceof THREE.Mesh) || Array.isArray(child.material)) continue;
+    const list = groups.get(child.material) ?? [];
+    list.push(child);
+    groups.set(child.material, list);
+  }
+  for (const [material, meshes] of groups) {
+    if (meshes.length < 2) continue;
+    const parts = meshes.map((mesh) => {
+      mesh.updateMatrix();
+      const copy = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      copy.applyMatrix4(mesh.matrix);
+      for (const name of Object.keys(copy.attributes)) if (!["position", "normal", "uv"].includes(name)) copy.deleteAttribute(name);
+      if (!copy.getAttribute("normal")) copy.computeVertexNormals();
+      if (!copy.getAttribute("uv")) copy.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(copy.getAttribute("position").count * 2), 2));
+      return copy;
+    });
+    const geometry = mergeGeometries(parts);
+    for (const part of parts) part.dispose();
+    if (!geometry) continue;
+    for (const mesh of meshes) {
+      parent.remove(mesh);
+      mesh.geometry.dispose();
+    }
+    parent.add(new THREE.Mesh(geometry, material));
+  }
 }
 
 function makeHullSideTexture(): THREE.CanvasTexture {
@@ -411,6 +446,17 @@ export function buildPredatorBoat(dims: HullDimensions = { length: 7.8, beam: 2.
   const shirtPatternTex = keepTex(makePatternShirtTexture());
 
   const matHull = new THREE.MeshStandardMaterial({ map: hullTex, roughness: 0.24, metalness: 0.08, envMapIntensity: 1.3 });
+  // Darken the wetted gelcoat and narrow its reflection near the waterline.
+  matHull.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying float vHullHeight;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvHullHeight = position.y;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vHullHeight;")
+      .replace("#include <color_fragment>", "#include <color_fragment>\nfloat hullWet = 1.0 - smoothstep(0.02, 0.23, vHullHeight);\ndiffuseColor.rgb *= mix(1.0, 0.72, hullWet);")
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.12, hullWet);");
+  };
+  matHull.customProgramCacheKey = () => "wet-center-console-hull";
   const matWhiteGlass = new THREE.MeshStandardMaterial({ color: 0xe7ebef, roughness: 0.26, metalness: 0.04, envMapIntensity: 1.15 });
   const matDeck = new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.85, metalness: 0.02 });
   const matTrim = new THREE.MeshStandardMaterial({ color: 0x181c22, roughness: 0.55, metalness: 0.2 });
@@ -576,6 +622,60 @@ export function buildPredatorBoat(dims: HullDimensions = { length: 7.8, beam: 2.
   }
   root.add(throttles);
 
+  // Bow rails, stanchions, and mooring cleats.
+  for (const side of [-1, 1]) {
+    const points = [
+      new THREE.Vector3(side * 0.14, 1.32, -length * 0.47),
+      new THREE.Vector3(side * beam * 0.28, 1.32, -length * 0.36),
+      new THREE.Vector3(side * beam * 0.43, 1.20, -length * 0.22),
+      new THREE.Vector3(side * beam * 0.45, 1.02, -length * 0.10),
+    ];
+    root.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 16, 0.023, 6, false), matSteel));
+    for (const point of points.slice(1)) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, point.y - 0.72, 6), matSteel);
+      post.position.set(point.x, (point.y + 0.72) * 0.5, point.z);
+      root.add(post);
+    }
+    for (const z of [-length * 0.25, length * 0.34]) {
+      const cleat = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.045, 0.055), matSteel);
+      cleat.position.set(side * beam * 0.43, 0.78, z);
+      root.add(cleat);
+    }
+  }
+
+  const flexible: THREE.Object3D[] = [];
+  for (const side of [-1, 1]) {
+    const rod = new THREE.Group();
+    rod.position.set(side * beam * 0.44, 0.80, length * 0.29);
+    rod.rotation.z = -side * 0.16;
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0.85, 0.17), new THREE.Vector3(0, 1.85, 0.45),
+    ]);
+    rod.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.012, 5, false), matTrim));
+    root.add(rod);
+    flexible.push(rod);
+  }
+  const antenna = new THREE.Group();
+  antenna.position.set(-0.52, 1.65, -0.42);
+  const whip = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.012, 1.0, 5), matWhiteGlass);
+  whip.position.y = 0.5;
+  antenna.add(whip);
+  root.add(antenna);
+  flexible.push(antenna);
+
+  const flames: THREE.Object3D[] = [];
+  for (const side of [-1, 1]) {
+    const flame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.13, 1, 8, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0x6dcfff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    flame.rotation.x = Math.PI / 2;
+    flame.position.set(side * 0.44, -0.13, length * 0.5 + 0.85);
+    flame.visible = false;
+    root.add(flame);
+    flames.push(flame);
+  }
+
   // 6. Crew Figures Standing at Helm (Driver + Passenger matching the reference image).
   const matSkin = new THREE.MeshStandardMaterial({ color: 0xc99674, roughness: 0.72 });
   const matDriverShirt = new THREE.MeshStandardMaterial({ color: 0xe6e9ed, roughness: 0.85 });
@@ -608,6 +708,11 @@ export function buildPredatorBoat(dims: HullDimensions = { length: 7.8, beam: 2.
   passenger.rotation.y = 0.28;
   root.add(passenger);
 
+  mergeStaticMeshes(driver);
+  mergeStaticMeshes(passenger);
+  for (const engine of outboards) mergeStaticMeshes(engine);
+  mergeStaticMeshes(root);
+
   // Tag every mesh for shadows and ScenePass water depth/reflection.
   root.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
@@ -621,18 +726,20 @@ export function buildPredatorBoat(dims: HullDimensions = { length: 7.8, beam: 2.
   model.add(root);
   model.updateMatrixWorld(true);
 
-  const rig: PredatorRig = { props, wheel, throttles, outboards };
+  const rig: PredatorRig = { props, wheel, throttles, outboards, crew: [driver, passenger], flexible, flames };
 
   return {
     model,
     dims,
     rig,
     dispose() {
+      const materials = new Set<THREE.Material>();
       root.traverse((o) => {
         if (!(o instanceof THREE.Mesh)) return;
         o.geometry.dispose();
-        for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose();
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m);
       });
+      for (const m of materials) m.dispose();
       for (const t of textures) t.dispose();
     },
   };

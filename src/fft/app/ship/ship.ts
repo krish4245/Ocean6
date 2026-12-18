@@ -10,7 +10,8 @@ import type { HeightSampler, HullSample } from "./hullPhysics";
 import type { HullDimensions } from "./hullPhysics";
 import { HullPhysics } from "./hullPhysics";
 import { ProbesOverlay } from "./probesOverlay";
-import { ShipModel } from "./shipModel";
+import { buildPredatorBoat } from "../assets/predatorBoat";
+import { BOAT_CONFIG } from "./config";
 import type { PredatorRig } from "../assets/predatorBoat";
 
 export type ShipModelKind = "gltf" | "procedural";
@@ -18,22 +19,24 @@ export type ShipModelKind = "gltf" | "procedural";
 export class Ship extends THREE.Group {
   /** Top speed, m/s. */
   static readonly CRUISE = HullPhysics.CRUISE;
-  physics = new HullPhysics();
-  /** The visual: the procedural galleon until a glTF one is swapped in (`setModel`). */
+  physics = new HullPhysics(BOAT_CONFIG);
+  /** The center-console visual, or an optional glTF replacement. */
   model: THREE.Object3D;
   modelKind: ShipModelKind = "procedural";
   private disposeModel: () => void;
   private rigControls: PredatorRig | null = null;
+  private animationTime = 0;
+  private readonly poseRotation = new THREE.Quaternion();
   /** World-space overlay; add it to the scene beside the ship. */
   readonly probes: ProbesOverlay;
 
   constructor() {
     super();
     this.name = "Ship";
-    const { length, beam, draft } = this.physics.dims;
-    const procedural = new ShipModel({ length, beam, draft });
-    this.model = procedural;
-    this.disposeModel = () => procedural.dispose();
+    const procedural = buildPredatorBoat(this.physics.dims);
+    this.model = procedural.model;
+    this.rigControls = procedural.rig;
+    this.disposeModel = procedural.dispose;
     this.model.position.z = -this.physics.originShiftZ;
     this.add(this.model);
     this.probes = new ProbesOverlay(this.physics);
@@ -90,8 +93,10 @@ export class Ship extends THREE.Group {
     this.modelKind = kind;
     this.disposeModel = dispose;
     this.rigControls = rig;
-    this.physics = new HullPhysics(dims);
+    this.physics = new HullPhysics({ ...BOAT_CONFIG, ...dims });
     this.physics.reset(p.x, p.y, p.z, prev.heading);
+    Object.assign(this.physics.body.velocity, prev.body.velocity);
+    Object.assign(this.physics.body.angularVelocity, prev.body.angularVelocity);
     this.probes.setHull(this.physics);
     this.model.position.z = -this.physics.originShiftZ;
     this.add(this.model);
@@ -113,18 +118,34 @@ export class Ship extends THREE.Group {
     this.sync();
     this.probes.update();
     if (this.rigControls) {
+      this.animationTime += dt;
+      const t = this.animationTime;
       const spin = (1.5 + Math.abs(this.speed) * 2.2 + Math.abs(throttle) * 14) * dt;
       for (const prop of this.rigControls.props) prop.rotation.z += spin;
-      for (const ob of this.rigControls.outboards) ob.rotation.y = -rudder * 0.24;
+      for (const ob of this.rigControls.outboards) {
+        ob.rotation.y = -rudder * 0.24;
+        ob.rotation.x = Math.sin(t * 37) * 0.008 * (0.3 + Math.abs(throttle));
+      }
       this.rigControls.wheel.rotation.z = rudder * 0.9;
       this.rigControls.throttles.rotation.x = -throttle * 0.45;
+      for (let i = 0; i < this.rigControls.flexible.length; i++) {
+        this.rigControls.flexible[i]!.rotation.x = Math.sin(t * (3.4 + i * 0.2) + i) * (0.025 + Math.abs(this.speed) * 0.0015);
+      }
+      for (const crew of this.rigControls.crew) crew.rotation.z = this.roll * -0.25 + Math.sin(t * 2.1) * 0.012;
+      for (const flame of this.rigControls.flames) {
+        flame.visible = throttle > 1.1;
+        flame.scale.y = 0.7 + Math.sin(t * 51) * 0.16;
+      }
     }
   }
 
   private sync(): void {
     const b = this.physics.body;
-    this.position.set(b.position.x, b.position.y, b.position.z);
-    this.quaternion.set(b.orientation.x, b.orientation.y, b.orientation.z, b.orientation.w);
+    const p = this.physics.previousPosition;
+    const q = this.physics.previousOrientation;
+    const a = this.physics.interpolation;
+    this.position.set(p.x + (b.position.x - p.x) * a, p.y + (b.position.y - p.y) * a, p.z + (b.position.z - p.z) * a);
+    this.quaternion.set(q.x, q.y, q.z, q.w).slerp(this.poseRotation.set(b.orientation.x, b.orientation.y, b.orientation.z, b.orientation.w), a);
   }
 
   override dispose(): void {

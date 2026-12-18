@@ -10,7 +10,9 @@ import { Ocean } from "../render/ocean";
 import { ReefSeafloor } from "../render/reef";
 import { SunShafts } from "../render/sunShafts";
 import { Underwater } from "../render/underwater";
-import { loadShipGltf, SHIP_GLTF_URL } from "./assets/shipLoader";
+import { loadCenterConsoleGltf } from "./assets/shipLoader";
+import { buildPredatorBoat } from "./assets/predatorBoat";
+import { BOAT_CONFIG } from "./ship/config";
 import { Buoyancy } from "./buoyancy";
 import { RainSystem, type RainFrame } from "./rain/rainSystem";
 import { SpraySystem, type SprayBowSource, type SprayFrame } from "./spray/spraySystem";
@@ -199,13 +201,30 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   scene.add(activities);
   const rig = new CameraRig(renderer.domElement, window.innerWidth / window.innerHeight, buoyancy, ramps);
   scene.add(rig.hull, rig.hull.probes);
-  const boatAssetReady = loadShipGltf(SHIP_GLTF_URL, { targetLength: 6.96, targetDraft: 0.58 })
-    .then((loaded) => {
-      rig.hull.setModel(loaded.model, loaded.dims, "gltf", loaded.dispose);
-    })
-    .catch((err: unknown) => {
-      console.warn(`Speedboat model unavailable: ${String(err)}`);
-    });
+  // The detailed, animated procedural boat is ready immediately. The CC0
+  // center-console GLB is fetched only when the player selects it.
+  const boatAssetReady = Promise.resolve();
+  let loadingBoat = false;
+  const switchBoat = async (): Promise<void> => {
+    if (loadingBoat) return;
+    if (rig.hull.modelKind === "gltf") {
+      const boat = buildPredatorBoat(BOAT_CONFIG);
+      rig.hull.setModel(boat.model, boat.dims, "procedural", boat.dispose, boat.rig);
+      return;
+    }
+    loadingBoat = true;
+    try {
+      const boat = await loadCenterConsoleGltf();
+      rig.hull.setModel(boat.model, boat.dims, "gltf", boat.dispose);
+    } catch (err) {
+      console.warn(`Center-console model unavailable: ${String(err)}`);
+    } finally {
+      loadingBoat = false;
+    }
+  };
+  window.addEventListener("keydown", (e) => {
+    if (e.key.toLowerCase() === "b" && !e.repeat && !(e.target instanceof HTMLInputElement)) void switchBoat();
+  });
   const wake = new Wake(renderer);
   scene.add(wake.debug);
   // Spray (spec §1.14): crest + bow particles, drawn after the water.

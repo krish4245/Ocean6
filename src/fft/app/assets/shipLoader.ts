@@ -33,6 +33,47 @@ export interface ShipLoadOptions {
 }
 
 export const SHIP_GLTF_URL = "/assets/speedboat.glb";
+export const CENTER_CONSOLE_GLTF_URL = "/assets/center-console-fishing-boat.glb";
+
+/** Load the optional CC0 center-console model without requiring named meshes. */
+export async function loadCenterConsoleGltf(): Promise<LoadedShip> {
+  const gltf = await makeGltfLoader().loadAsync(CENTER_CONSOLE_GLTF_URL);
+  const root = gltf.scene;
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  if (!(size.z > 0)) throw new Error("Center-console model has invalid bounds");
+  const scale = 7.8 / size.z;
+  const center = box.getCenter(new THREE.Vector3());
+  const normalizer = new THREE.Group();
+  normalizer.scale.setScalar(scale);
+  normalizer.position.set(-center.x * scale, -box.min.y * scale - 0.58, -center.z * scale);
+  normalizer.add(root);
+  const model = new THREE.Group();
+  model.add(normalizer);
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    geometries.add(o.geometry);
+    o.castShadow = o.receiveShadow = true;
+    o.userData.castsWaterDepth = true;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      materials.add(m);
+      for (const value of Object.values(m)) if (value instanceof THREE.Texture) textures.add(value);
+    }
+  });
+  return {
+    model,
+    dims: { length: 7.8, beam: size.x * scale, draft: 0.58 },
+    dispose() {
+      for (const g of geometries) g.dispose();
+      for (const m of materials) m.dispose();
+      for (const t of textures) t.dispose();
+    },
+  };
+}
 
 export function makeGltfLoader(): GLTFLoader {
   const loader = new GLTFLoader();
