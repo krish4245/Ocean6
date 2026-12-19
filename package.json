@@ -10,6 +10,8 @@
     "test": "node --test tests",
     "bench:physics": "node scripts/bench-physics.mjs",
     "assets:boat": "node scripts/compress-boat.mjs",
+    "assets:reference": "node scripts/optimize-reference-boat.mjs",
+    "inspect:boat": "node scripts/inspect-boat.mjs",
     "licenses": "node scripts/list-licenses.mjs",
     "preview": "vite preview --host 0.0.0.0"
   },

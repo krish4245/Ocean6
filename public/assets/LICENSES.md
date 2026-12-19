@@ -4,6 +4,7 @@ The following bundled assets have recorded CC0 1.0 sources. CC0 is described in 
 
 | File | Source |
 | --- | --- |
+| `reference-boat-lod0.glb`, `reference-boat-lod1.glb`, `reference-boat-lod2.glb` | Original Blender model made from user supplied reference images. Underlying image model rights are unconfirmed. |
 | `center-console-fishing-boat.glb` | [Mint Center Console Fishing Boat](https://mint.gg/free-3d-models/center-console-fishing-boat) |
 | `speedboat.glb` | [Innerscene Speedboat](https://www.innerscene.com/tools/library/3d-parts/speedboat-436b0fd0) |
 | `kloppenheim_05_puresky_2k.hdr` | [Poly Haven Kloppenheim 05](https://polyhaven.com/a/kloppenheim_05_puresky) |

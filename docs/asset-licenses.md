@@ -4,6 +4,7 @@ The default modern scene uses procedural geometry, textures and audio. The optio
 
 | File in `public/` | Source | License and use |
 | --- | --- | --- |
+| `assets/reference-boat-lod0.glb`, `reference-boat-lod1.glb`, `reference-boat-lod2.glb` | Original Blender model based on user supplied images | Authored for this project, optional boat. The images' underlying model rights are unconfirmed. |
 | `assets/center-console-fishing-boat.glb` | [Mint Center Console Fishing Boat](https://mint.gg/free-3d-models/center-console-fishing-boat) | CC0 1.0, optional boat |
 | `assets/speedboat.glb` | [Innerscene Speedboat](https://www.innerscene.com/tools/library/3d-parts/speedboat-436b0fd0) | CC0 1.0, retained legacy asset |
 | `assets/kloppenheim_05_puresky_2k.hdr` | [Poly Haven Kloppenheim 05](https://polyhaven.com/a/kloppenheim_05_puresky) | CC0 1.0, legacy sky |
@@ -20,3 +21,5 @@ The Mint source model is preserved at `assets-source/center-console-fishing-boat
 The embedded textures are capped at 1024 pixels per side. The diffuse texture uses ETC1S, and the normal and packed occlusion/roughness/metalness textures use UASTC with Zstandard compression. The KTX2 version is larger on disk than the JPEG source. The runtime loads the Three.js Basis transcoder on demand with the boat. Its Apache 2.0 license and notices are included in `public/assets/BASIS-APACHE-2.0.txt` and `public/assets/BASIS-NOTICES.md`.
 
 CC0 1.0 is described in the [public-domain dedication](https://creativecommons.org/publicdomain/zero/1.0/). The adapted ocean engine is MIT-licensed. Its notice is in [OCEAN_ENGINE_LICENSE.txt](../OCEAN_ENGINE_LICENSE.txt). See [dependency licenses](dependency-licenses.md) for packages.
+
+The original Meshy GLB was not supplied. If it is added later, confirm the applicable Meshy plan and asset license before publishing. The [reference boat pipeline](reference-boat-pipeline.md) describes the independently authored approximation.
