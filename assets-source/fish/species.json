@@ -1,0 +1,16 @@
+{
+  "description": "Original procedural fish styles, using three body shapes and six color patterns.",
+  "families": [
+    { "name": "FishStreamlined", "height": 0.19, "width": 0.105, "tail": 0.16, "dorsal": 0.060 },
+    { "name": "FishReef", "height": 0.27, "width": 0.090, "tail": 0.18, "dorsal": 0.085 },
+    { "name": "FishSlender", "height": 0.13, "width": 0.075, "tail": 0.13, "dorsal": 0.045 }
+  ],
+  "species": [
+    { "name": "Mackerel", "back": [28, 71, 78], "flank": [111, 159, 164], "belly": [208, 219, 205], "mark": [27, 55, 58], "pattern": "waves" },
+    { "name": "Blue runner", "back": [30, 78, 113], "flank": [86, 156, 173], "belly": [208, 218, 207], "mark": [36, 108, 145], "pattern": "lateral" },
+    { "name": "Butterflyfish", "back": [179, 121, 33], "flank": [220, 181, 79], "belly": [226, 211, 155], "mark": [55, 55, 40], "pattern": "bars" },
+    { "name": "Sergeant major", "back": [88, 114, 92], "flank": [196, 185, 103], "belly": [205, 212, 182], "mark": [45, 65, 64], "pattern": "bands" },
+    { "name": "Anchovy", "back": [45, 88, 96], "flank": [130, 167, 167], "belly": [213, 220, 207], "mark": [169, 199, 191], "pattern": "lateral" },
+    { "name": "Silverside", "back": [48, 80, 85], "flank": [144, 173, 167], "belly": [224, 228, 214], "mark": [90, 131, 132], "pattern": "fine" }
+  ]
+}

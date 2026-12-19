@@ -8,6 +8,7 @@ import {
 import { clipmapGeometry, snapCamera } from '../fft/render/clipmap';
 import { REFERENCE_BOAT_ANCHORS } from '../fft/app/ship/config';
 import { placeVisualAnchor } from '../fft/app/ship/visualAnchors';
+import { createWaterRefraction } from './waterRefraction';
 
 // Pool sizes and emission rates follow the selected quality tier.
 export const PARTICLE_BUDGETS = {
@@ -59,7 +60,7 @@ function detailNormal() {
 
 /** TSL materials use the same displacement and slope textures written by the FFT. */
 export class CinematicOcean {
-  constructor(sim) {
+  constructor(sim, quality = 'high') {
     this.sim = sim;
     this.origin = uniform(new THREE.Vector2());
     this.clock = uniform(0);
@@ -166,6 +167,12 @@ export class CinematicOcean {
     const shallow = exp(opticalDepth.mul(-0.18)).mul(0.08).add(crest.mul(0.16));
     water.colorNode = mix(mix(deepTint, this.trans, shallow), color('#d4e4df'), clamp(foam.mul(this.foamGain), 0, 1));
     water.normalNode = transformNormalToView(normal);
+    this.refraction = createWaterRefraction(water.normalNode, clamp(foam.mul(this.foamGain), 0, 1), quality);
+    water.backdropNode = this.refraction.backdrop;
+    water.transparent = true;
+    water.depthWrite = true;
+    water.side = THREE.DoubleSide;
+    water.forceSinglePass = true;
     water.roughnessNode = mix(float(0.20), float(0.38), smoothstep(90, 900, viewDistance));
     const backlight = pow(max(dot(view.negate(), this.sun), 0), this.sssPower);
     const scatter = this.trans.mul(crest).mul(backlight).mul(this.sssStrength).mul(0.18);
@@ -175,6 +182,7 @@ export class CinematicOcean {
     geometry.computeVertexNormals();
     this.surface = new THREE.Mesh(geometry, water);
     this.surface.name = 'Spectral ocean';
+    this.surface.renderOrder = -10;
     this.surface.frustumCulled = false;
 
     const dir = positionWorld.sub(cameraPosition).normalize();
@@ -199,6 +207,7 @@ export class CinematicOcean {
   }
 
   setLook(params) {
+    this.refraction.setLook(params);
     const t = params.sky.timeOfDay;
     const y = Math.sin((t - 6) / 12 * Math.PI);
     const horizontal = Math.sqrt(Math.max(0, 1 - y * y));
@@ -303,7 +312,17 @@ export class GpuSpray {
     this.life.setX(i, life);
     this.velocity.setXYZ(i, vx, vy, vz);
   }
-  update(dt, time, ship, water, visible, quality = 'ultra', options = {}) {
+  /** Reuse the spray pool for a fish breaking the surface. */
+  splash(x, y, z, time, kind) {
+    const count = kind === 2 ? 12 : 8;
+    for (let j = 0; j < count; j++) {
+      const a = this.random() * Math.PI * 2, speed = 0.4 + this.random() * 1.4;
+      this.spawn(x, y + 0.06, z, Math.cos(a) * speed, 1.2 + this.random() * 2.4,
+        Math.sin(a) * speed, time, 0.35 + this.random() * 0.4);
+    }
+    this.spawnPosition.needsUpdate = this.birth.needsUpdate = this.life.needsUpdate = this.velocity.needsUpdate = true;
+  }
+  update(dt, time, ship, water, visible, quality = 'ultra', options = {}, emitBow = true) {
     this.activeCapacity = Math.min(this.capacity, (PARTICLE_BUDGETS[quality] || PARTICLE_BUDGETS.low).spray);
     this.mesh.count = this.activeCapacity;
     this.mesh.visible = visible;
@@ -312,7 +331,7 @@ export class GpuSpray {
     if (!visible) { this.landing = ship.physics.landingSequence; return; }
     let changed = false;
     const speed = Math.abs(ship.speed), s = Math.sin(ship.heading), c = Math.cos(ship.heading);
-    if (!ship.physics.airborne && speed > 3) {
+    if (emitBow && !ship.physics.airborne && speed > 3) {
       this.carry += dt * Math.min(this.activeCapacity / 0.8, Math.min(70, speed * 3) * (options.density ?? 1));
       const count = Math.floor(this.carry);
       this.carry -= count;
@@ -398,9 +417,35 @@ export class GpuFoamTrail {
     this.debug.frustumCulled = false;
     this.debug.visible = false;
     this.debugEnabled = false;
+    const rippleGeometry = new THREE.RingGeometry(0.88, 1, 32);
+    rippleGeometry.rotateX(-Math.PI / 2);
+    this.rippleBirth = new THREE.InstancedBufferAttribute(new Float32Array(32).fill(-100), 1);
+    rippleGeometry.setAttribute('aRippleBirth', this.rippleBirth);
+    const rippleMaterial = new MeshBasicNodeMaterial({ color: 0xd0eae4, transparent: true, depthWrite: false });
+    const rippleAge = this.time.sub(attribute('aRippleBirth', 'float'));
+    rippleMaterial.opacityNode = float(1).sub(smoothstep(0.1, 1.4, rippleAge)).mul(0.45);
+    this.ripples = new THREE.InstancedMesh(rippleGeometry, rippleMaterial, 32);
+    this.ripples.frustumCulled = false;
+    this.ripples.renderOrder = 3;
+    this.ripples.visible = false;
+    this.ripplePositions = new Float32Array(32 * 3);
+    this.rippleCursor = 0;
+    this.ripples.count = 0;
   }
   setDebug(enabled) { this.debugEnabled = enabled; }
   random() { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 4294967296; }
+  splash(x, y, z, time) {
+    const i = this.rippleCursor++ % 32, k = i * 3;
+    this.ripplePositions[k] = x; this.ripplePositions[k + 1] = y + 0.08; this.ripplePositions[k + 2] = z;
+    this.rippleBirth.setX(i, time);
+    this.ripples.count = Math.min(32, Math.max(this.ripples.count, i + 1));
+    this.ripples.visible = true;
+    this.position.set(x, y + 0.08, z);
+    this.scale.set(0.08, 1, 0.08);
+    this.ripples.setMatrixAt(i, this.matrix.compose(this.position, this.rotation, this.scale));
+    this.ripples.instanceMatrix.needsUpdate = true;
+    this.rippleBirth.needsUpdate = true;
+  }
   update(dt, time, ship, sampler, visible, quality = 'ultra') {
     const capacity = Math.min(this.capacity, (PARTICLE_BUDGETS[quality] || PARTICLE_BUDGETS.low).foam);
     this.mesh.count = capacity;
@@ -408,6 +453,21 @@ export class GpuFoamTrail {
     this.debug.visible = this.debugEnabled && visible;
     this.mesh.visible = visible;
     this.time.value = time;
+    if (this.ripples.count) {
+      let active = false;
+      for (let i = 0; i < this.ripples.count; i++) {
+        const age = time - this.rippleBirth.getX(i), k = i * 3;
+        if (age < 0 || age >= 1.4) { this.ripples.setMatrixAt(i, this.hide); continue; }
+        active = true;
+        const radius = 0.08 + age * 1.05;
+        this.position.set(this.ripplePositions[k], this.ripplePositions[k + 1], this.ripplePositions[k + 2]);
+        this.scale.set(radius, 1, radius);
+        this.matrix.compose(this.position, this.rotation, this.scale);
+        this.ripples.setMatrixAt(i, this.matrix);
+      }
+      this.ripples.visible = active;
+      this.ripples.instanceMatrix.needsUpdate = true;
+    }
     if (!visible || ship.physics.airborne || Math.abs(ship.speed) < 2) return;
     this.carry += dt * Math.min(capacity / 20, Math.abs(ship.speed) * 4);
     const count = Math.floor(this.carry);
@@ -438,5 +498,6 @@ export class GpuFoamTrail {
   dispose() {
     this.mesh.geometry.dispose(); this.mesh.material.dispose(); this.map.dispose();
     this.debug.geometry.dispose(); this.debug.material.dispose();
+    this.ripples.geometry.dispose(); this.ripples.material.dispose(); this.ripples.dispose();
   }
 }

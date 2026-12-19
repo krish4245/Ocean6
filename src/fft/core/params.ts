@@ -38,6 +38,8 @@ export interface ColorParams {
    * shifts the body toward blue-green.
    */
   absorptionColor: string;
+  /** Per-metre RGB extinction used by scene refraction. */
+  absorptionCoefficients?: [number, number, number];
   /**
    * Colour that leaks through where the water is thin or back-lit (sub-
    * surface scattering on crests, the shallows over sand): the turquoise.
@@ -145,6 +147,7 @@ export const DEFAULT_PARAMS: OceanParams = {
     // subsurface glow and clear reef contrast.
     waterColor: "#0c6e99",
     absorptionColor: "#0a0302",
+    absorptionCoefficients: [0.28, 0.09, 0.055],
     transmissionColor: "#2ff2d4",
     depth: 32,
   },

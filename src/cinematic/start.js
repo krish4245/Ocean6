@@ -68,7 +68,7 @@ export async function startCinematic(backend) {
     resize();
     const makeSim = p => backend === 'webgpu' ? GpuFftOcean.create(renderer, p) : Promise.resolve(gerstner(p));
     sim = await makeSim(params);
-    water = new CinematicOcean(sim);
+    water = new CinematicOcean(sim, params.quality);
     water.setLook(params);
     await loading.next();
     const scene = new THREE.Scene();
@@ -83,7 +83,7 @@ export async function startCinematic(backend) {
     foam = new GpuFoamTrail(backend === 'webgpu' ? 1800 : 900);
     spray = new GpuSpray(256);
     rain = new GpuRain();
-    scene.add(ramps, activities, coast, smoke.mesh, foam.mesh, foam.debug, spray.mesh, rain.mesh);
+    scene.add(ramps, activities, coast, smoke.mesh, foam.mesh, foam.debug, foam.ripples, spray.mesh, rain.mesh);
     const sampler = { heightAt: (x, z) => sim.height.heightAt(x, z) };
     rig = new CameraRig(renderer.domElement, window.innerWidth / window.innerHeight, sampler, ramps);
     rig.setMode('boat');
@@ -186,7 +186,7 @@ export async function startCinematic(backend) {
       try {
         next = await makeSim(snapshot);
         if (version !== generation) { next.dispose(); return; }
-        const nextWater = new CinematicOcean(next);
+        const nextWater = new CinematicOcean(next, snapshot.quality);
         nextWater.setLook(params);
         const oldSim = sim, oldWater = water;
         scene.remove(oldWater.group);

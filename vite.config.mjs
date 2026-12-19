@@ -13,6 +13,8 @@ const licensedPublicAssets = [
   'assets/reference-boat-lod0.glb',
   'assets/reference-boat-lod1.glb',
   'assets/reference-boat-lod2.glb',
+  'assets/fish-life-high.glb',
+  'assets/fish-life-low.glb',
   'assets/kloppenheim_05_puresky_2k.hdr',
   'assets/speedboat.glb',
   'assets/models/galleon.glb',
