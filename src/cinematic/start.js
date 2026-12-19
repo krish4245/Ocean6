@@ -5,6 +5,7 @@ import { GerstnerHeight } from './gerstner';
 import { CinematicOcean, GpuFoamTrail, GpuSpray, GpuSmoke } from './scene';
 import { GpuPost } from './post';
 import { GpuRain } from './rain';
+import { FishLife } from './fishLife';
 import { applySunLighting, createSkyEnvironment } from './lighting';
 import { CameraRig } from '../fft/app/cameras';
 import { WaterRamps } from '../fft/app/ramps';
@@ -35,7 +36,7 @@ export async function startCinematic(backend) {
   const root = document.getElementById('app');
   const ui = document.getElementById('ui');
   const loading = new LoadingOverlay(root);
-  let renderer, sim, water, rig, ramps, activities, post, foam, spray, smoke, rain, environment;
+  let renderer, sim, water, rig, ramps, activities, post, foam, spray, smoke, rain, environment, fish;
   let device, scope = false;
   try {
     await loading.next();
@@ -83,7 +84,8 @@ export async function startCinematic(backend) {
     foam = new GpuFoamTrail(backend === 'webgpu' ? 1800 : 900);
     spray = new GpuSpray(256);
     rain = new GpuRain();
-    scene.add(ramps, activities, coast, smoke.mesh, foam.mesh, foam.debug, foam.ripples, spray.mesh, rain.mesh);
+    fish = new FishLife(params.quality, ramps);
+    scene.add(ramps, activities, coast, smoke.mesh, foam.mesh, foam.debug, foam.ripples, spray.mesh, rain.mesh, fish.group);
     const sampler = { heightAt: (x, z) => sim.height.heightAt(x, z) };
     rig = new CameraRig(renderer.domElement, window.innerWidth / window.innerHeight, sampler, ramps);
     rig.setMode('boat');
@@ -139,6 +141,7 @@ export async function startCinematic(backend) {
     rain.mesh.visible = true;
     rain.mesh.geometry.instanceCount = 1;
     await renderer.compileAsync(scene, rig.camera);
+    await fish.warmup(renderer, rig.camera, scene);
     rain.update(rig.camera, 0, params.weather, params.quality);
     if (post) post.render(); else renderer.render(scene, rig.camera);
     if (device) {
@@ -152,6 +155,7 @@ export async function startCinematic(backend) {
     const stunts = new StuntTracker(root, () => audio.playStuntChime());
     const hud = new Hud(root, null, backend === 'webgpu' ? 'GPU WebGPU' : 'GPU WebGL2');
     const gui = new Gui(ui, params, presetName, dpr(), backend === 'webgpu');
+    fish.mountPanel(gui);
     const boats = new BoatSelection(rig.hull, renderer, root);
     let probesOn = false;
     const label = gui.el.querySelector('.tagline');
@@ -276,6 +280,8 @@ export async function startCinematic(backend) {
       sim.update(time, simDt, params.waves);
       rig.hull.probes.visible = probesOn && rig.mode === 'boat';
       rig.update(dt);
+      fish.update(simDt, time, rig.hull, sim.height, water, params.quality, interval);
+      fish.paintPanel();
       if (rig.hull.probes.visible) rig.hull.probes.update();
       boats.update(params.quality, rig.camera);
       if (!rig.photoMode && rig.mode === 'boat') {
@@ -303,7 +309,9 @@ export async function startCinematic(backend) {
       }
       water.update(rig.camera, backend === 'webgl' ? time * params.waves.animationSpeed : time);
       foam.update(simDt, time, rig.hull, sim.height, rig.mode === 'boat', params.quality);
-      spray.update(simDt, time, rig.hull, sim.height, rig.mode === 'boat' && params.spray.enabled, params.quality, params.spray);
+      spray.update(simDt, time, rig.hull, sim.height, params.spray.enabled && (rig.mode === 'boat' || fish.recentSplash(time)),
+        params.quality, params.spray, rig.mode === 'boat');
+      fish.consumeSplashes(params.spray.enabled ? spray : null, foam);
       rain.update(rig.camera, time, params.weather, params.quality);
       smoke.update(time);
       sun.position.copy(water.sun.value).multiplyScalar(100).add(rig.hull.position);
@@ -325,7 +333,7 @@ export async function startCinematic(backend) {
         gpuMs === null ? null : { render: gpuMs }, 0, cpu, params.quality, budget.scale,
         renderer.info.memory?.textures ?? 0, sim.cascades.reduce((n, c) => n + c.n * c.n * 36 / 1048576, 0), budget.benchmarking);
       if (measure) {
-        const tier = budget.sample(interval, cpu, gpuMs, params.quality);
+        const tier = budget.sample(interval, cpu, gpuMs, params.quality, fish.canShed());
         if (tier && auto) apply({ ...params, quality: tier }, true);
         renderer.setPixelRatio(dpr());
         if (timestampSupported && renderer.backend.trackTimestamp && ++frameCount % 30 === 0 && !gpuPending) {
@@ -358,6 +366,9 @@ export async function startCinematic(backend) {
       ready: Promise.resolve(), assetsReady: Promise.resolve(),
       params: () => cloneParams(params), setPreset, setQuality, frame,
       setBoat: kind => boats.select(kind),
+      setFishEnabled: on => { fish.setEnabled(on); return frame(); },
+      fish: () => fish.stats(),
+      triggerFishJump: () => fish.triggerJump(),
       setRenderScale: scale => {
         budget.lockScale(scale);
         resize();
@@ -397,10 +408,11 @@ export async function startCinematic(backend) {
     schedule();
     await frame();
     await loading.finish();
+    fish.startLoading(renderer);
   } catch (error) {
     if (scope && device) { try { await device.popErrorScope(); } catch {} }
     try { rig?.dispose(); } catch {}
-    try { water?.dispose(); sim?.dispose(); post?.dispose(); foam?.dispose(); spray?.dispose(); smoke?.dispose(); rain?.dispose(); environment?.dispose(); } catch {}
+    try { water?.dispose(); sim?.dispose(); post?.dispose(); foam?.dispose(); spray?.dispose(); smoke?.dispose(); rain?.dispose(); fish?.dispose(); environment?.dispose(); } catch {}
     try { renderer?.dispose(); } catch {}
     renderer?.domElement.remove();
     loading.el.remove();

@@ -14,6 +14,7 @@
     "assets:fish": "node scripts/build-fish-assets.mjs",
     "inspect:boat": "node scripts/inspect-boat.mjs",
     "capture:boats": "node scripts/capture-boats.mjs",
+    "capture": "node scripts/capture.mjs",
     "licenses": "node scripts/list-licenses.mjs",
     "preview": "vite preview --host 0.0.0.0"
   },
