@@ -15,10 +15,12 @@ export class GpuPost {
     this.time = uniform(0);
     this.sunUv = uniform(new THREE.Vector2(0.5, 0.5));
     this.sunVisible = uniform(0);
+    this.shaftsEnabled = uniform(1);
     this.gradeLut = makeGradeLut();
-    const scenePass = pass(scene, camera);
+    // WebGPU cannot resolve multisampled depth for the refraction copy.
+    const scenePass = pass(scene, camera, { samples: 0 });
     this.scenePass = scenePass;
-    this.reflections = enableSsr && waterSurface && ['high', 'ultra', 'max'].includes(quality)
+    this.reflections = enableSsr && waterSurface
       ? new WaterReflections(scenePass, waterSurface, camera, quality) : null;
     const source = scenePass.getTextureNode('output');
     const p = uv().sub(0.5);
@@ -55,9 +57,9 @@ export class GpuPost {
     const gradedColor = texture3D(this.gradeLut, encoded.mul(15 / 16).add(0.5 / 16)).rgb;
     rgb = rgb.add(gradedColor.sub(encoded));
     // Sample toward the sun in HDR. Bright pixels contribute light shafts while
-    // foreground silhouettes occlude them. Low quality skips these extra taps.
-    if (quality !== 'low') {
-      const taps = quality === 'medium' ? 3 : 5;
+    // foreground silhouettes occlude them. Low quality uses two taps.
+    {
+      const taps = quality === 'low' ? 2 : quality === 'medium' ? 3 : 5;
       let shafts = float(0);
       for (let i = 1; i <= taps; i++) {
         const sample = source.sample(mix(uv(), this.sunUv, i / (taps + 1))).rgb;
@@ -65,7 +67,7 @@ export class GpuPost {
         shafts = shafts.add(smoothstep(1.0, 2.8, light).mul(1 / taps));
       }
       const falloff = exp(length(uv().sub(this.sunUv)).mul(-2.8));
-      rgb = rgb.add(color('#ffcf91').mul(shafts).mul(falloff).mul(this.sunVisible).mul(0.12));
+      rgb = rgb.add(color('#ffcf91').mul(shafts).mul(falloff).mul(this.sunVisible).mul(this.shaftsEnabled).mul(0.12));
     }
     const flare = exp(length(uv().sub(this.sunUv)).mul(-24)).mul(this.sunVisible).mul(0.08);
     rgb = rgb.add(color('#ffbd75').mul(flare)).mul(float(1).sub(edge.mul(0.09)));

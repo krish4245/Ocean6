@@ -16,7 +16,7 @@
  * so the sparkle always sits exactly on the wave that was hit.
  */
 import * as THREE from "three";
-import { tierConfig, type OceanParams } from "../../core/params";
+import { type OceanParams } from "../../core/params";
 import { splitmix32 } from "../../core/random";
 import { RAIN_TUNING, RainDropletPool, rainVelocity, streakCount, streakHalfLength, type RainTuning } from "../../core/rainField";
 import { RainPass } from "../../gpu/rainPass";
@@ -216,7 +216,7 @@ export class RainSystem {
   update(f: RainFrame): void {
     const w = f.params.weather;
     const rain = Math.min(1, Math.max(0, w.rain));
-    const on = w.rainEnabled && tierConfig(f.params.quality).rain && rain > 0;
+    const on = w.rainEnabled && rain > 0;
     if (!on) {
       if (this.active) {
         this.pool.reset();

@@ -31,7 +31,7 @@ test('pooled rain responds to weather and quality and generates both shader lang
       rain.update(camera, 1, { rainEnabled: false, rain: 1 }, 'ultra');
       assert.equal(rain.mesh.visible, false);
       rain.update(camera, 2, { rainEnabled: true, rain: 1 }, 'low');
-      assert.equal(rain.mesh.geometry.instanceCount, 0);
+      assert.equal(rain.mesh.geometry.instanceCount, 250);
       rain.update(camera, 3, { rainEnabled: true, rain: 1 }, 'ultra');
       assert.equal(rain.mesh.visible, true);
       assert.equal(rain.mesh.geometry.instanceCount, 4800);

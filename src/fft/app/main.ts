@@ -11,9 +11,8 @@ import { ReefSeafloor } from "../render/reef";
 import { SunShafts } from "../render/sunShafts";
 import { CinematicPost } from "../render/cinematicPost";
 import { Underwater } from "../render/underwater";
-import { loadCenterConsoleGltf } from "./assets/shipLoader";
-import { buildPredatorBoat } from "./assets/predatorBoat";
-import { BOAT_CONFIG } from "./ship/config";
+import { BoatSelection } from "./assets/boatSelection";
+import type { Boat } from "./assets/boatSelection";
 import { Buoyancy } from "./buoyancy";
 import { RainSystem, type RainFrame } from "./rain/rainSystem";
 import { SpraySystem, type SprayBowSource, type SprayFrame } from "./spray/spraySystem";
@@ -40,6 +39,8 @@ interface AppApi {
   setPreset: (name: string) => Promise<void>;
   setQuality: (tier: QualityTier) => Promise<void>;
   setMode: (m: CameraMode) => Promise<void>;
+  setBoat: (kind: Boat) => Promise<void>;
+  setRenderScale: (scale: number) => Promise<void>;
   frame: () => Promise<void>;
   /**
    * Deterministic driver for tests: pause the RAF loop and run `frames`
@@ -73,7 +74,7 @@ interface AppApi {
   rain: () => { streaks: number; ripples: number; intensity: number };
   hull: () => { position: [number, number, number]; waterHeight: number };
   /** Ship state: speed m/s along the heading; pitch/roll/heading radians. */
-  ship: () => { speed: number; pitch: number; roll: number; heading: number; model: "gltf" | "procedural" };
+  ship: () => { speed: number; pitch: number; roll: number; heading: number; model: "gltf" | "procedural" | "reference" };
   /** Resolves once the ship and palm assets have loaded or fallen back (spec §1.15). */
   assetsReady: Promise<void>;
   /** Stunt score & count. */
@@ -204,29 +205,11 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   scene.add(activities);
   const rig = new CameraRig(renderer.domElement, window.innerWidth / window.innerHeight, buoyancy, ramps);
   scene.add(rig.hull, rig.hull.probes);
-  // The detailed, animated procedural boat is ready immediately. The CC0
-  // center-console GLB is fetched only when the player selects it.
+  // Boat files load on selection. The physics proxy stays fixed for every skin.
   const boatAssetReady = Promise.resolve();
-  let loadingBoat = false;
-  const switchBoat = async (): Promise<void> => {
-    if (loadingBoat) return;
-    if (rig.hull.modelKind === "gltf") {
-      const boat = buildPredatorBoat(BOAT_CONFIG);
-      rig.hull.setModel(boat.model, boat.dims, "procedural", boat.dispose, boat.rig);
-      return;
-    }
-    loadingBoat = true;
-    try {
-      const boat = await loadCenterConsoleGltf(renderer);
-      rig.hull.setModel(boat.model, boat.dims, "gltf", boat.dispose);
-    } catch (err) {
-      console.warn(`Center-console model unavailable: ${String(err)}`);
-    } finally {
-      loadingBoat = false;
-    }
-  };
+  const boats = new BoatSelection(rig.hull, renderer, root);
   window.addEventListener("keydown", (e) => {
-    if (e.key.toLowerCase() === "b" && !e.repeat && !(e.target instanceof HTMLInputElement)) void switchBoat();
+    if (e.key.toLowerCase() === "b" && !e.repeat && !(e.target instanceof HTMLSelectElement)) boats.cycle();
   });
   const wake = new Wake(renderer);
   scene.add(wake.debug);
@@ -476,7 +459,12 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     dynamicColors = false;
     presetName = name;
     gui.setPreset(name);
-    applyParams(presetParams(name, params));
+    const next = presetParams(name, params);
+    next.fresnel.ssr = params.fresnel.ssr;
+    next.spray.enabled = params.spray.enabled;
+    next.weather.rainEnabled = params.weather.rainEnabled;
+    next.underwater.sunShafts = params.underwater.sunShafts;
+    applyParams(next);
     return frame();
   };
 
@@ -489,7 +477,11 @@ async function boot(loading: LoadingOverlay): Promise<void> {
         void setPreset(e.name);
         break;
       case "param":
-        applyParams(setPath(params, e.path, e.value));
+        {
+          const next = setPath(params, e.path, e.value);
+          if (e.path === "weather.rainEnabled" && e.value && next.weather.rain === 0) next.weather.rain = 0.45;
+          applyParams(next);
+        }
         break;
       case "pixelRatio":
         userDprCap = e.value;
@@ -583,6 +575,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
       buoyancy.update(probeCentre.x, probeCentre.z, boat ? rig.hull.physics.footprintRadius : 0);
     }
     rig.update(dt);
+    boats.update(params.quality, rig.camera);
     if (boat && !rig.photoMode) {
       const h = rig.hull;
       const act = activities.update(dt, simTime, h.position.x, h.position.y, h.position.z);
@@ -698,6 +691,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
       sprayBow.samples = rig.hull.samples;
       sprayBow.heading = rig.hull.heading;
       sprayBow.speed = rig.hull.speed;
+      sprayBow.reference = rig.hull.modelKind === "reference" ? rig.hull : undefined;
       sprayFrame.bow = sprayBow;
     } else {
       sprayFrame.bow = null;
@@ -821,7 +815,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     const info = renderer.info.render;
     stunts.tickFps();
     hud.frame(intervalMs, info.calls, info.triangles, dpr, gpuTimer.smoothed(), gpuTimer.floor(),
-      budget.cpuMs, params.quality, budget.scale, renderer.info.memory.textures, fftMiB, budget.benchmarking);
+      frameWorkMs, params.quality, budget.scale, renderer.info.memory.textures, fftMiB, budget.benchmarking);
 
     if (measure && !rebuilding) {
       const wasBenchmarking = budget.benchmarking;
@@ -910,6 +904,12 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     },
     setPreset,
     setQuality,
+    setBoat: kind => boats.select(kind),
+    setRenderScale: scale => {
+      budget.lockScale(scale);
+      applyRenderScale();
+      return frame();
+    },
     setMode: (m) => {
       rig.setMode(m);
       return frame();

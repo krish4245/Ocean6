@@ -11,7 +11,7 @@ function rendererFor(Builder) {
     backend: { capabilities: { getUniformBufferLimit: () => 65536 },
       utils: { getTextureSampleData: () => ({ primarySamples: 1 }) }, gl: { getExtension: () => null } },
     lighting: { enabled: false }, shadowMap: { enabled: false }, debug: { diagnostics: { keywords: false } },
-    getRenderTarget: () => null, getMRT: () => null, hasFeature: () => false, hasCompatibility: () => true,
+    getRenderTarget: () => null, getCanvasTarget: () => null, getMRT: () => null, hasFeature: () => false, hasCompatibility: () => true,
     outputColorSpace: THREE.SRGBColorSpace,
     coordinateSystem: Builder === THREE.WGSLNodeBuilder ? THREE.WebGPUCoordinateSystem : THREE.WebGLCoordinateSystem,
   };

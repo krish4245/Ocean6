@@ -121,7 +121,7 @@ export class WaterMaterial extends THREE.RawShaderMaterial {
     (u.uIor as THREE.IUniform).value = ior;
     (u.uF0 as THREE.IUniform).value = ((ior - 1) / (ior + 1)) ** 2;
     (u.uRefraction as THREE.IUniform).value = p.fresnel.refractionStrength;
-    (u.uSsr as THREE.IUniform).value = p.fresnel.ssr && tierConfig(p.quality).ssr ? 1 : 0;
+    (u.uSsr as THREE.IUniform).value = p.fresnel.ssr ? 1 : 0;
     (u.uFoamEnabled as THREE.IUniform).value = p.foam.enabled ? 1 : 0;
     (u.uFogColor as THREE.IUniform).value = toLinear(p.fog.color);
     (u.uFogNear as THREE.IUniform).value = p.fog.near;

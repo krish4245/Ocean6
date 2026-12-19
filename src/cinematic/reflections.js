@@ -24,7 +24,7 @@ export class WaterReflections {
     const projection = uniform(camera.projectionMatrix);
     const inverseProjection = uniform(camera.projectionMatrixInverse);
     const near = uniform(camera.near), far = uniform(camera.far);
-    const steps = quality === 'ultra' || quality === 'max' ? 16 : 12;
+    const steps = quality === 'ultra' || quality === 'max' ? 16 : quality === 'high' ? 12 : quality === 'medium' ? 8 : 6;
     const march = Fn(() => {
       const coord = uv();
       const result = vec4(0).toVar();

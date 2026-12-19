@@ -20,6 +20,10 @@ export class ProbesOverlay extends THREE.Group {
     depthTest: false,
     side: THREE.DoubleSide,
   });
+  private readonly proxy = new THREE.LineSegments(
+    new THREE.BufferGeometry(),
+    new THREE.LineBasicMaterial({ color: 0x39ecff, transparent: true, opacity: 0.8, depthTest: false }),
+  );
 
   private hull: HullPhysics;
 
@@ -28,6 +32,10 @@ export class ProbesOverlay extends THREE.Group {
     this.hull = hull;
     this.name = "BuoyancyProbes";
     this.visible = false;
+    this.proxy.name = "Physics hull proxy";
+    this.proxy.renderOrder = 10;
+    this.add(this.proxy);
+    this.buildProxy();
     for (let i = 0; i < hull.samples.length; i++) {
       const d = new THREE.Mesh(this.discGeo, this.discMat);
       d.rotation.x = -Math.PI / 2;
@@ -46,11 +54,33 @@ export class ProbesOverlay extends THREE.Group {
   setHull(hull: HullPhysics): void {
     if (hull.samples.length !== this.discs.length) throw new Error("ProbesOverlay.setHull: sample count changed");
     this.hull = hull;
+    this.buildProxy();
+  }
+
+  /** Draw the actual solver columns and connect their stations in body space. */
+  private buildProxy(): void {
+    const points: number[] = [];
+    const line = (a: number, b: number) => {
+      const p = this.hull.samples[a]!.local, q = this.hull.samples[b]!.local;
+      points.push(p.x, p.y, p.z, q.x, q.y, q.z);
+    };
+    for (let i = 0; i < this.hull.samples.length; i += 3) {
+      line(i, i + 1); line(i, i + 2); line(i + 1, i + 2);
+      if (i + 3 < this.hull.samples.length) {
+        for (let j = 0; j < 3; j++) line(i + j, i + j + 3);
+      }
+    }
+    this.proxy.geometry.dispose();
+    this.proxy.geometry = new THREE.BufferGeometry();
+    this.proxy.geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
   }
 
   /** Place the discs on the water at the sample points and size the arrows. */
   update(): void {
     if (!this.visible) return;
+    const body = this.hull.body;
+    this.proxy.position.set(body.position.x, body.position.y, body.position.z);
+    this.proxy.quaternion.set(body.orientation.x, body.orientation.y, body.orientation.z, body.orientation.w);
     this.hull.samples.forEach((s, i) => {
       const d = this.discs[i]!;
       d.position.set(s.world.x, s.waterY + 0.05, s.world.z);
@@ -67,5 +97,7 @@ export class ProbesOverlay extends THREE.Group {
     this.discGeo.dispose();
     this.discMat.dispose();
     for (const a of this.arrows) a.dispose();
+    this.proxy.geometry.dispose();
+    this.proxy.material.dispose();
   }
 }

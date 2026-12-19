@@ -11,7 +11,9 @@
  */
 import * as THREE from "three";
 import type { OceanParams } from "../../core/params";
-import { tierConfig } from "../../core/params";
+import type { Ship } from "../ship/ship";
+import { REFERENCE_BOAT_ANCHORS } from "../ship/config";
+import { placeVisualAnchor } from "../ship/visualAnchors";
 import { SprayPass, type SprayCounts, type SprayInputs } from "../../gpu/sprayPass";
 import type { CascadeTextures } from "../../render/cascadeTextures";
 import type { Sky } from "../../render/sky";
@@ -128,6 +130,7 @@ void main() {
 
 export interface SprayBowSource {
   samples: readonly HullSample[];
+  reference?: Ship;
   /** Radians, 0 = −z (the ship's heading). */
   heading: number;
   /** Signed speed along the heading, m/s. */
@@ -153,6 +156,7 @@ export class SpraySystem {
   readonly points: THREE.Points;
   private readonly material: THREE.RawShaderMaterial;
   private readonly tmpDir = new THREE.Vector3();
+  private readonly anchor = new THREE.Vector3();
   private readonly tmpColor = new THREE.Color();
   private readonly tmpColor2 = new THREE.Color();
   private readonly tmpAmbient = { sky: new THREE.Color(), ground: new THREE.Color() };
@@ -218,10 +222,9 @@ export class SpraySystem {
   /** Step the pool and bind this frame's state to the points. */
   update(f: SprayFrame): void {
     const { params } = f;
-    const tier = tierConfig(params.quality);
     const c0 = f.cascades[0];
-    const on = params.spray.enabled && tier.spray && params.foam.enabled && Boolean(c0?.foam);
-    if (!on || !c0 || !c0.foam) {
+    const on = params.spray.enabled && Boolean(c0);
+    if (!on || !c0) {
       if (this.active) this.pass.reset();
       this.active = false;
       this.points.visible = false;
@@ -255,10 +258,15 @@ export class SpraySystem {
           Math.max(p.world.y, p.waterY ?? p.world.y),
           p.world.z,
         ];
+        const atSide = (side: number, point: typeof port): [number, number, number] => {
+          if (!f.bow?.reference) return at(point);
+          placeVisualAnchor(this.anchor, f.bow.reference, REFERENCE_BOAT_ANCHORS.bowSpray, side * 0.32);
+          return [this.anchor.x, this.anchor.y, this.anchor.z];
+        };
         bow = {
           p: bowSlotProbability(rate, dt, this.pass.slots),
-          a: at(port),
-          b: at(stb),
+          a: atSide(-1, port),
+          b: atSide(1, stb),
           forward: [-Math.sin(f.bow.heading), -Math.cos(f.bow.heading)],
           speed: f.bow.speed,
           life: t.bowLife,
@@ -269,7 +277,7 @@ export class SpraySystem {
     const prevTarget = this.renderer.getRenderTarget();
     this.pass.render(this.renderer, {
       dt,
-      cascade0: { displacement: c0.displacement, foam: c0.foam, jacobian: c0.jacobian, size: c0.size },
+      cascade0: { displacement: c0.displacement, foam: c0.foam ?? c0.displacement, jacobian: c0.jacobian, size: c0.size },
       cascade1:
         c1 && c1.foam ? { displacement: c1.displacement, foam: c1.foam, jacobian: c1.jacobian, size: c1.size } : null,
       gravity: t.gravity,
@@ -279,7 +287,7 @@ export class SpraySystem {
       windCarry: t.windCarry,
       foamThreshold: t.foamThreshold,
       jacThreshold: params.foam.threshold,
-      crestP: t.crestGain * density * dt,
+      crestP: params.foam.enabled && c0.foam ? t.crestGain * density * dt : 0,
       crestLife: t.crestLife,
       centre,
       radius: SPAWN_RADIUS,

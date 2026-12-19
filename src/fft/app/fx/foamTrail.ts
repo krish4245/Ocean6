@@ -2,6 +2,8 @@ import * as THREE from "three";
 import type { CascadeTextures } from "../../render/cascadeTextures";
 import type { QualityTier } from "../../core/params";
 import type { Ship } from "../ship/ship";
+import { REFERENCE_BOAT_ANCHORS } from "../ship/config";
+import { placeVisualAnchor } from "../ship/visualAnchors";
 
 const CAPACITY = 2800;
 const VERT = /* glsl */ `
@@ -78,6 +80,7 @@ void main() {
 
 /** Fixed-size surface foam and ballistic landing droplets. Motion runs in the vertex shader. */
 export class FoamTrail {
+  private readonly anchor = new THREE.Vector3();
   readonly points: THREE.Points<THREE.BufferGeometry, THREE.RawShaderMaterial>;
   private readonly positions = new Float32Array(CAPACITY * 3);
   private readonly motion = new Float32Array(CAPACITY * 4);
@@ -157,7 +160,13 @@ export class FoamTrail {
         const bow = this.random() < 0.23 + skid * 0.20;
         const along = bow ? ship.length * (0.12 + this.random() * 0.30) : -ship.length * (0.48 + this.random() * 0.25);
         const cross = side * ship.beam * (bow ? 0.38 + this.random() * 0.24 : 0.10 + this.random() * 0.34);
-        this.spawn(x + fx * along + rx * cross, 0, z + fz * along + rz * cross,
+        let px = x + fx * along + rx * cross, pz = z + fz * along + rz * cross;
+        if (ship.modelKind === "reference") {
+          const anchor = bow ? REFERENCE_BOAT_ANCHORS.bowSpray : REFERENCE_BOAT_ANCHORS.wash[side < 0 ? 0 : 1]!;
+          placeVisualAnchor(this.anchor, ship, anchor, bow ? side * 0.32 : (this.random() - 0.5) * 0.8, this.random() * (bow ? 0.5 : 2));
+          px = this.anchor.x; pz = this.anchor.z;
+        }
+        this.spawn(px, 0, pz,
           (this.random() - 0.5) * 0.22, 0, (this.random() - 0.5) * 0.22,
           time, 10 + this.random() * 10, 0.22 + this.random() * 0.55, 0);
       }

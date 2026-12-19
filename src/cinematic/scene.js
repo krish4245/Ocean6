@@ -6,6 +6,8 @@ import {
   uniform, vec2, vec3, sin, cos, dot, clamp, reflect, length, uv,
 } from 'three/tsl';
 import { clipmapGeometry, snapCamera } from '../fft/render/clipmap';
+import { REFERENCE_BOAT_ANCHORS } from '../fft/app/ship/config';
+import { placeVisualAnchor } from '../fft/app/ship/visualAnchors';
 
 // Pool sizes and emission rates follow the selected quality tier.
 export const PARTICLE_BUDGETS = {
@@ -216,7 +218,7 @@ export class CinematicOcean {
     this.foamGain.value = params.foam.enabled ? params.foam.crestStrength / 2 : 0;
     this.foamThreshold.value = params.foam.threshold;
     this.cover.value = params.sky.cloudCoverage;
-    this.rain.value = params.weather.rainEnabled && params.quality !== 'low'
+    this.rain.value = params.weather.rainEnabled
       ? params.weather.rain : 0;
     this.wind.value.set(Math.cos(params.waves.windDirection), Math.sin(params.waves.windDirection));
   }
@@ -263,6 +265,7 @@ export class GpuSmoke {
 /** Ballistic droplets are animated in the vertex stage from pooled spawn data. */
 export class GpuSpray {
   constructor(capacity = 256) {
+    this.anchor = new THREE.Vector3();
     this.capacity = capacity;
     this.activeCapacity = capacity;
     this.cursor = 0;
@@ -317,6 +320,12 @@ export class GpuSpray {
       for (let j = 0; j < count; j++) {
         const side = this.random() < 0.5 ? -1 : 1, out = 1 + this.random() * 3;
         const along = ship.length * (0.20 + this.random() * 0.22);
+        if (ship.modelKind === 'reference') {
+          placeVisualAnchor(this.anchor, ship, REFERENCE_BOAT_ANCHORS.bowSpray, side * 0.32, this.random() * 0.5);
+          this.spawn(this.anchor.x, water.heightAt(this.anchor.x, this.anchor.z) + 0.12, this.anchor.z,
+            c * side * out + s * 1.5, 0.8 + this.random() * 2.8, -s * side * out + c * 1.5, time, 0.3 + this.random() * 0.5);
+          continue;
+        }
         this.spawn(ship.position.x - s * along + c * side * ship.beam * 0.42, y,
           ship.position.z - c * along - s * side * ship.beam * 0.42,
           c * side * out + s * 1.5, 0.8 + this.random() * 2.8, -s * side * out + c * 1.5, time, 0.3 + this.random() * 0.5);
@@ -373,15 +382,30 @@ export class GpuFoamTrail {
     this.mesh.renderOrder = 3;
     this.matrix = new THREE.Matrix4();
     this.position = new THREE.Vector3();
+    this.anchor = new THREE.Vector3();
     this.scale = new THREE.Vector3();
     this.rotation = new THREE.Quaternion();
     this.hide = new THREE.Matrix4().makeScale(0, 0, 0);
     for (let i = 0; i < capacity; i++) this.mesh.setMatrixAt(i, this.hide);
+    const debugGeometry = new THREE.RingGeometry(0.36, 0.43, 10);
+    debugGeometry.rotateX(-Math.PI / 2);
+    debugGeometry.setAttribute('aBirth', this.birth);
+    debugGeometry.setAttribute('aLife', this.life);
+    const debugMaterial = new MeshBasicNodeMaterial({ color: 0x45e6ff, transparent: true, depthWrite: false });
+    debugMaterial.opacityNode = fade.mul(0.8);
+    this.debug = new THREE.InstancedMesh(debugGeometry, debugMaterial, capacity);
+    this.debug.instanceMatrix = this.mesh.instanceMatrix;
+    this.debug.frustumCulled = false;
+    this.debug.visible = false;
+    this.debugEnabled = false;
   }
+  setDebug(enabled) { this.debugEnabled = enabled; }
   random() { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 4294967296; }
   update(dt, time, ship, sampler, visible, quality = 'ultra') {
     const capacity = Math.min(this.capacity, (PARTICLE_BUDGETS[quality] || PARTICLE_BUDGETS.low).foam);
     this.mesh.count = capacity;
+    this.debug.count = capacity;
+    this.debug.visible = this.debugEnabled && visible;
     this.mesh.visible = visible;
     this.time.value = time;
     if (!visible || ship.physics.airborne || Math.abs(ship.speed) < 2) return;
@@ -395,7 +419,12 @@ export class GpuFoamTrail {
       const i = this.cursor++ % capacity;
       const aft = -ship.length * (0.48 + this.random() * 0.26);
       const side = (this.random() < 0.5 ? -1 : 1) * ship.beam * (0.1 + this.random() * 0.4);
-      const x = ship.position.x + fx * aft + rx * side, z = ship.position.z + fz * aft + rz * side;
+      let x = ship.position.x + fx * aft + rx * side, z = ship.position.z + fz * aft + rz * side;
+      if (ship.modelKind === 'reference') {
+        const anchor = REFERENCE_BOAT_ANCHORS.wash[side < 0 ? 0 : 1];
+        placeVisualAnchor(this.anchor, ship, anchor, (this.random() - 0.5) * 0.8, this.random() * 2);
+        x = this.anchor.x; z = this.anchor.z;
+      }
       this.position.set(x, sampler.heightAt(x, z) + 0.08, z);
       const size = 0.45 + this.random() * 0.9;
       this.scale.set(size, 1, size * (0.8 + this.random() * 0.8));
@@ -406,5 +435,8 @@ export class GpuFoamTrail {
     }
     this.mesh.instanceMatrix.needsUpdate = this.birth.needsUpdate = this.life.needsUpdate = true;
   }
-  dispose() { this.mesh.geometry.dispose(); this.mesh.material.dispose(); this.map.dispose(); }
+  dispose() {
+    this.mesh.geometry.dispose(); this.mesh.material.dispose(); this.map.dispose();
+    this.debug.geometry.dispose(); this.debug.material.dispose();
+  }
 }

@@ -6,7 +6,7 @@ import {
 } from 'three/tsl';
 
 const CAPACITY = 6000;
-const COUNTS = { low: 0, medium: 1000, high: 3000, ultra: 4800, max: CAPACITY };
+const COUNTS = { low: 250, medium: 1000, high: 3000, ultra: 4800, max: CAPACITY };
 
 /** A world-anchored, camera-wrapped curtain of instanced rain streaks. */
 export class GpuRain {

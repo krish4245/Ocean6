@@ -18,3 +18,11 @@ The three runtime files total 377,616 bytes. The single 352 × 16 atlas uses ETC
 To recreate the source, run Blender 5.3 in background mode with `--python scripts/create-reference-boat.py`. Run `npm run assets:reference` to build the three runtime files. Run `npm run inspect:boat -- --report` to refresh the source audit. Run `npm run inspect:boat -- path/to/file.glb` to inspect another asset.
 
 The original Meshy model and its plan terms were unavailable. If that asset is supplied later, confirm its license and the applicable Meshy plan before publishing it.
+
+## Runtime and capture
+
+Press **B** or click the boat button to cycle Procedural, Bluefin and Mint. Bluefin remains optional until the hardware performance gates are measured. The render model is shifted −0.37068 m along Z to match the existing center of mass; its Y offset is 0 m and its scale is 1. The physics constants and probes are unchanged. The visual hull is 7.6 m long and 2.625 m wide versus the 7.8 × 2.55 m proxy. The visual keel reaches −0.662 m versus the proxy draft of 0.58 m. The **Buoyancy Probes** toggle shows the proxy and sample points.
+
+The seated crew uses waterline coordinates (−0.48, 0.71, 1.16) and (0.48, 0.71, 1.16). Both figures share one separate draw and one shadow draw. The boat itself has six color draws and five shadow draws; boost adds one draw. The seat figures are static. LOD2 supplies the boat shadow geometry on every tier.
+
+Start `npm run dev`, then run `npm run capture:boats` in another terminal. The script writes 600-frame comparisons and side-by-side screenshots to `artifacts/boat-capture`. Use `npm run capture:boats -- --channel=msedge` for Edge. For Playwright Chromium, install it with `npx playwright install chromium` and pass `--channel=chromium`. The GPU gates need a hardware browser with timestamp support; the script leaves unavailable gates unassessed. Scene timing differences are noisy, so repeat the capture on the target machine.

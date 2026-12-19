@@ -367,6 +367,7 @@ function makeHumanCrew(opts: {
   hatMat: THREE.Material;
   armPose: "wheel" | "rail";
   scale?: number;
+  seated?: boolean;
 }): THREE.Group {
   const g = new THREE.Group();
   const s = opts.scale ?? 1;
@@ -375,10 +376,11 @@ function makeHumanCrew(opts: {
   // Legs + shoes standing on deck (y = 0 at soles).
   for (const side of [-1, 1]) {
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.056, 0.42, 8), opts.skinMat);
-    leg.position.set(side * 0.11, 0.25, 0);
+    leg.position.set(side * 0.11, opts.seated ? 0.48 : 0.25, opts.seated ? -0.40 : 0);
     g.add(leg);
     const shortLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.075, 0.34, 8), opts.shortsMat);
-    shortLeg.position.set(side * 0.11, 0.62, 0);
+    shortLeg.position.set(side * 0.11, opts.seated ? 0.80 : 0.62, opts.seated ? -0.19 : 0);
+    if (opts.seated) shortLeg.rotation.x = Math.PI / 2;
     g.add(shortLeg);
   }
   const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 0.22), opts.shortsMat);
@@ -425,6 +427,43 @@ function makeHumanCrew(opts: {
     g.add(upper, fore);
   }
   return g;
+}
+
+/** Reuse the helm figures at the reference boat's seat anchors in one draw. */
+export function buildSeatedCrew(seats: readonly (readonly [number, number, number])[]): THREE.Mesh {
+  const material = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.85 });
+  const skin = material(0xc99674), shirts = [material(0xe6e9ed), material(0x456b87)];
+  const shorts = [material(0x2b333d), material(0x3b3d42)], hats = [material(0x727880), material(0xd4a442)];
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < seats.length; i++) {
+    const seat = seats[i]!, n = i % 2;
+    const person = makeHumanCrew({ shirtMat: shirts[n]!, shortsMat: shorts[n]!, skinMat: skin,
+      hatMat: hats[n]!, armPose: n ? "rail" : "wheel", seated: true });
+    person.position.set(seat[0], seat[1] - 0.80, seat[2]);
+    if (n) person.rotation.y = 0.15;
+    person.updateMatrixWorld(true);
+    person.traverse(o => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const geometry = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      geometry.applyMatrix4(o.matrixWorld);
+      for (const name of Object.keys(geometry.attributes)) if (name !== "position" && name !== "normal") geometry.deleteAttribute(name);
+      const color = (o.material as THREE.MeshStandardMaterial).color;
+      const colors = new Float32Array(geometry.getAttribute("position").count * 3);
+      for (let j = 0; j < colors.length; j += 3) { colors[j] = color.r; colors[j + 1] = color.g; colors[j + 2] = color.b; }
+      geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      parts.push(geometry);
+      o.geometry.dispose();
+    });
+  }
+  for (const mat of [skin, ...shirts, ...shorts, ...hats]) mat.dispose();
+  const geometry = mergeGeometries(parts);
+  for (const part of parts) part.dispose();
+  if (!geometry) throw new Error("Could not merge seated crew");
+  const crew = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
+  crew.name = "Seated helm crew";
+  crew.castShadow = crew.receiveShadow = true;
+  crew.userData.castsWaterDepth = true;
+  return crew;
 }
 
 /** Build the twin-outboard Predator 435P center-console boat + animation rig. */

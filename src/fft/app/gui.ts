@@ -2,7 +2,7 @@
  * Right-hand control panel (spec §5). Hand-rolled HTML; every control carries
  * a `data-testid`. Emits `GuiEvent`s through `onChange`.
  */
-import { tierConfig, type OceanParams, type QualityTier } from "../core/params";
+import { type OceanParams, type QualityTier } from "../core/params";
 import { PRESETS } from "./presets";
 
 export type GuiEvent =
@@ -102,19 +102,19 @@ export class Gui {
           <span class="label">Wake Probes</span>
           <input type="checkbox" class="toggle" data-testid="wakeProbes" />
         </label>
-        <label class="toggle-row" title="Screen-space reflection of the ship and island in the water (off on Low)">
+        <label class="toggle-row" title="Screen space water reflections. Higher tiers use more samples.">
           <span class="label">Reflections (SSR)</span>
           <input type="checkbox" class="toggle" data-testid="ssr" />
         </label>
-        <label class="toggle-row" title="Underwater light shafts (radial blur toward the sun)">
+        <label class="toggle-row" title="Light shafts toward the sun">
           <span class="label">Sun Shafts</span>
           <input type="checkbox" class="toggle" data-testid="sunShafts" />
         </label>
-        <label class="toggle-row" title="Spray particles on breaking crests and at the bow (off on Low)">
+        <label class="toggle-row" title="Spray particles at the bow and on landing">
           <span class="label">Spray</span>
           <input type="checkbox" class="toggle" data-testid="spray" />
         </label>
-        <label class="toggle-row" title="Falling rain and the ripples it leaves on the water (off on Low)">
+        <label class="toggle-row" title="Falling rain and ripples on the water">
           <span class="label">Rain</span>
           <input type="checkbox" class="toggle" data-testid="rain" />
         </label>
@@ -212,12 +212,12 @@ export class Gui {
   sync(p: OceanParams): void {
     this.quality.value = p.quality;
     this.ssr.checked = p.fresnel.ssr;
-    this.ssr.disabled = !tierConfig(p.quality).ssr;
+    this.ssr.disabled = false;
     this.sunShafts.checked = p.underwater.sunShafts;
     this.spray.checked = p.spray.enabled;
-    this.spray.disabled = !tierConfig(p.quality).spray;
-    this.rain.checked = p.weather.rainEnabled;
-    this.rain.disabled = !tierConfig(p.quality).rain;
+    this.spray.disabled = false;
+    this.rain.checked = p.weather.rainEnabled && p.weather.rain > 0;
+    this.rain.disabled = false;
     for (const { input, value, def } of this.sliders.values()) {
       const v = getNumber(p, def.path);
       input.value = String(v);

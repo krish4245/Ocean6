@@ -7,7 +7,6 @@
 import * as THREE from "three";
 import type { RampSampler } from "../ramps";
 import type { HeightSampler, HullSample } from "./hullPhysics";
-import type { HullDimensions } from "./hullPhysics";
 import { HullPhysics } from "./hullPhysics";
 import { ProbesOverlay } from "./probesOverlay";
 import { buildPredatorBoat } from "../assets/predatorBoat";
@@ -15,7 +14,11 @@ import { BOAT_CONFIG } from "./config";
 import { PhysicsBridge } from "./physicsBridge";
 import type { PredatorRig } from "../assets/predatorBoat";
 
-export type ShipModelKind = "gltf" | "procedural";
+export type ShipModelKind = "gltf" | "procedural" | "reference";
+
+export interface BoatVisualAnimator {
+  update(dt: number, rudder: number, throttle: number, speed: number, waterHeight: number): void;
+}
 
 export class Ship extends THREE.Group {
   /** Top speed, m/s. */
@@ -27,6 +30,7 @@ export class Ship extends THREE.Group {
   modelKind: ShipModelKind = "procedural";
   private disposeModel: () => void;
   private rigControls: PredatorRig | null = null;
+  private visualAnimator: BoatVisualAnimator | null = null;
   private animationTime = 0;
   private readonly poseRotation = new THREE.Quaternion();
   /** World-space overlay; add it to the scene beside the ship. */
@@ -77,30 +81,23 @@ export class Ship extends THREE.Group {
 
   /**
    * Swap the visual for `model` (waterline at y = 0, bow toward −z, centred
-   * on the hull) and rebuild the physics for its `dims` so the buoyancy
-   * columns match; the pose carries over. The old model is disposed.
+   * on the hull). The existing physics body and its proxy remain unchanged.
+   * The old visual is disposed.
    */
   setModel(
     model: THREE.Object3D,
-    dims: HullDimensions,
     kind: ShipModelKind,
     dispose: () => void = () => {},
     rig: PredatorRig | null = null,
+    animator: BoatVisualAnimator | null = null,
   ): void {
-    const prev = this.physics;
-    const p = prev.body.position;
     this.remove(this.model);
     this.disposeModel();
     this.model = model;
     this.modelKind = kind;
     this.disposeModel = dispose;
     this.rigControls = rig;
-    this.physics = new HullPhysics({ ...BOAT_CONFIG, ...dims });
-    this.physics.reset(p.x, p.y, p.z, prev.heading);
-    Object.assign(this.physics.body.velocity, prev.body.velocity);
-    Object.assign(this.physics.body.angularVelocity, prev.body.angularVelocity);
-    this.physicsBridge.reset(this.physics);
-    this.probes.setHull(this.physics);
+    this.visualAnimator = animator;
     this.model.position.z = -this.physics.originShiftZ;
     this.add(this.model);
     this.sync();
@@ -131,6 +128,9 @@ export class Ship extends THREE.Group {
     if (!this.physicsBridge.advance(dt, water, ramps)) this.physics.step(dt, water, ramps);
     this.sync();
     this.probes.update();
+    if (this.visualAnimator) {
+      this.visualAnimator.update(dt, rudder, throttle, this.speed, water.heightAt(this.position.x, this.position.z));
+    }
     if (this.rigControls) {
       this.animationTime += dt;
       const t = this.animationTime;

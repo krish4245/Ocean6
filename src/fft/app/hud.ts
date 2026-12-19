@@ -47,6 +47,7 @@ export class Hud {
   private tris = 0;
   private gpu: Readonly<Record<string, number>> | null = null;
   private gpuFloor = 0;
+  private latestCpuMs = 0;
 
   constructor(parent: HTMLElement, bigFps: HTMLElement | null, gpuLabel: string, gpuTimerSupported = false) {
     this.bigFps = bigFps;
@@ -114,6 +115,7 @@ export class Hud {
     this.tris = tris;
     this.gpu = gpu;
     this.gpuFloor = gpuFloor;
+    this.latestCpuMs = cpuMs;
     const now = performance.now();
     const elapsed = now - this.lastFlush;
     if (elapsed >= 250) {
@@ -132,7 +134,7 @@ export class Hud {
   }
 
   stats(): HudStats {
-    return { ...this.lastStats, draws: this.draws, tris: this.tris, gpu: this.gpuStats() };
+    return { ...this.lastStats, draws: this.draws, tris: this.tris, cpuMs: this.latestCpuMs, gpu: this.gpuStats() };
   }
 
   private gpuStats(): HudGpuStats {

@@ -12,9 +12,7 @@ import { OceanActivities } from '../fft/app/activities';
 import { StuntTracker } from '../fft/app/stunts';
 import { BoatAudio } from '../fft/app/audio';
 import { DistantCoast } from '../fft/app/fx/coast';
-import { loadCenterConsoleGltf } from '../fft/app/assets/shipLoader';
-import { buildPredatorBoat } from '../fft/app/assets/predatorBoat';
-import { BOAT_CONFIG } from '../fft/app/ship/config';
+import { BoatSelection } from '../fft/app/assets/boatSelection';
 import { Gui } from '../fft/app/gui';
 import { Hud } from '../fft/app/hud';
 import { LoadingOverlay } from '../fft/app/loading';
@@ -55,6 +53,7 @@ export async function startCinematic(backend) {
     root.insertBefore(renderer.domElement, loading.el);
     const budget = new FrameBudget();
     let params = presetParams(INITIAL_PRESET, DEFAULT_PARAMS);
+    params.fresnel.ssr = tierConfig(params.quality).ssr && params.fresnel.ssr;
     let presetName = INITIAL_PRESET;
     let userDpr = Infinity;
     const dpr = () => Math.min(window.devicePixelRatio || 1, tierConfig(params.quality).dprCap, userDpr) * budget.scale;
@@ -84,7 +83,7 @@ export async function startCinematic(backend) {
     foam = new GpuFoamTrail(backend === 'webgpu' ? 1800 : 900);
     spray = new GpuSpray(256);
     rain = new GpuRain();
-    scene.add(ramps, activities, coast, smoke.mesh, foam.mesh, spray.mesh, rain.mesh);
+    scene.add(ramps, activities, coast, smoke.mesh, foam.mesh, foam.debug, spray.mesh, rain.mesh);
     const sampler = { heightAt: (x, z) => sim.height.heightAt(x, z) };
     rig = new CameraRig(renderer.domElement, window.innerWidth / window.innerHeight, sampler, ramps);
     rig.setMode('boat');
@@ -129,8 +128,12 @@ export async function startCinematic(backend) {
     water.update(rig.camera, 0);
     sim.update(0, 0, params.waves);
     const postEnabled = canEnvironment;
-    const makePost = () => new GpuPost(renderer, scene, rig.camera, params.quality, water.surface, params.fresnel.ssr);
-    const wantsSsr = () => postEnabled && tierConfig(params.quality).ssr && params.fresnel.ssr;
+    const makePost = () => {
+      const p = new GpuPost(renderer, scene, rig.camera, params.quality, water.surface, params.fresnel.ssr);
+      p.shaftsEnabled.value = Number(params.underwater.sunShafts);
+      return p;
+    };
+    const wantsSsr = () => postEnabled && params.fresnel.ssr;
     if (postEnabled) post = makePost();
     await loading.next();
     rain.mesh.visible = true;
@@ -149,24 +152,17 @@ export async function startCinematic(backend) {
     const stunts = new StuntTracker(root, () => audio.playStuntChime());
     const hud = new Hud(root, null, backend === 'webgpu' ? 'GPU WebGPU' : 'GPU WebGL2');
     const gui = new Gui(ui, params, presetName, dpr(), backend === 'webgpu');
+    const boats = new BoatSelection(rig.hull, renderer, root);
+    let probesOn = false;
     const label = gui.el.querySelector('.tagline');
     if (label) label.textContent = backend === 'webgpu' ? 'WebGPU · FFT ocean' : 'WebGL2 · Gerstner ocean';
-    const disableUnsupported = () => {
-      for (const id of ['sunShafts', 'buoyancyProbes', 'wakeProbes']) {
+    const syncCapabilities = () => {
+      for (const id of ['buoyancyProbes', 'wakeProbes', 'spray', 'rain', 'ssr', 'sunShafts']) {
         const el = gui.el.querySelector('[data-testid="' + id + '"]');
-        if (el) { el.disabled = true; el.checked = false; el.title = 'Available in the legacy WebGL renderer'; }
+        if (el) el.disabled = (id === 'ssr' || id === 'sunShafts') && !postEnabled;
       }
-      const ssrToggle = gui.el.querySelector('[data-testid="ssr"]');
-      if (ssrToggle) {
-        ssrToggle.disabled = !postEnabled || !tierConfig(params.quality).ssr;
-        ssrToggle.title = 'Water reflections on High and Ultra';
-      }
-      const sprayToggle = gui.el.querySelector('[data-testid="spray"]');
-      if (sprayToggle) sprayToggle.disabled = false;
-      const rainToggle = gui.el.querySelector('[data-testid="rain"]');
-      if (rainToggle) rainToggle.disabled = params.quality === 'low';
     };
-    disableUnsupported();
+    syncCapabilities();
     const toggle = document.createElement('button');
     toggle.className = 'performance-toggle'; toggle.textContent = 'F3 · Performance';
     toggle.type = 'button'; root.appendChild(toggle);
@@ -178,7 +174,7 @@ export async function startCinematic(backend) {
     const sunPoint = new THREE.Vector3();
     let time = 0, lastLanding = 0, lastDraw = 0, nextDraw = 0, raf = 0;
     let generation = 0, rebuildTimer = 0, auto = true, gpuMs = null, gpuPending = false, frameCount = 0;
-    let loadingBoat = false, waiters = [], driving = false;
+    let waiters = [], driving = false;
     const frame = () => new Promise(resolve => waiters.push(resolve));
     const timestampSupported = !!(device && device.features.has('timestamp-query'));
     gui.setGpuTiming(timestampSupported, timestampSupported);
@@ -203,7 +199,7 @@ export async function startCinematic(backend) {
         next?.dispose();
         console.warn('Ocean rebuild failed', error);
       } finally {
-        if (version === generation) { gui.setRebuilding(false); disableUnsupported(); }
+        if (version === generation) { gui.setRebuilding(false); syncCapabilities(); }
       }
     };
     const queueRebuild = () => {
@@ -215,18 +211,24 @@ export async function startCinematic(backend) {
       const previousQuality = params.quality;
       params = next;
       applyLook();
-      gui.sync(params); disableUnsupported();
+      gui.sync(params); syncCapabilities();
       resize();
       if (postEnabled && (previousQuality !== params.quality || Boolean(post?.reflections) !== wantsSsr())) {
         post?.dispose();
         post = makePost();
       }
+      if (post) post.shaftsEnabled.value = Number(params.underwater.sunShafts);
       if (newSky) capture();
       if (rebuildWaves || previousQuality !== params.quality) queueRebuild();
     };
     const setPreset = name => {
       presetName = name; gui.setPreset(name);
-      apply(presetParams(name, params), true, true);
+      const next = presetParams(name, params);
+      next.fresnel.ssr = params.fresnel.ssr;
+      next.spray.enabled = params.spray.enabled;
+      next.weather.rainEnabled = params.weather.rainEnabled;
+      next.underwater.sunShafts = params.underwater.sunShafts;
+      apply(next, true, true);
       return frame();
     };
     const setQuality = tier => {
@@ -237,27 +239,21 @@ export async function startCinematic(backend) {
     gui.onChange(e => {
       if (e.kind === 'quality') void setQuality(e.tier);
       else if (e.kind === 'preset') void setPreset(e.name);
-      else if (e.kind === 'param') apply(setPath(params, e.path, e.value), e.path.startsWith('waves.'), e.path.startsWith('sky.'));
+      else if (e.kind === 'param') {
+        const next = setPath(params, e.path, e.value);
+        if (e.path === 'weather.rainEnabled' && e.value && next.weather.rain === 0) next.weather.rain = 0.45;
+        apply(next, e.path.startsWith('waves.'), e.path.startsWith('sky.'));
+      }
+      else if (e.kind === 'sunShafts') apply(setPath(params, 'underwater.sunShafts', e.value));
+      else if (e.kind === 'toggle' && e.id === 'buoyancyProbes') probesOn = e.value;
+      else if (e.kind === 'toggle' && e.id === 'wakeProbes') foam.setDebug(e.value);
       else if (e.kind === 'pixelRatio') { userDpr = e.value; resize(); }
       else if (e.kind === 'autoQuality') { auto = e.value; budget.setAuto(auto); }
       else if (e.kind === 'gpuTiming' && device) renderer.backend.trackTimestamp = e.value && timestampSupported;
     });
-    const switchBoat = async () => {
-      if (loadingBoat) return;
-      if (rig.hull.modelKind === 'gltf') {
-        const boat = buildPredatorBoat(BOAT_CONFIG);
-        rig.hull.setModel(boat.model, boat.dims, 'procedural', boat.dispose, boat.rig);
-      } else {
-        loadingBoat = true;
-        try {
-          const boat = await loadCenterConsoleGltf(renderer);
-          rig.hull.setModel(boat.model, boat.dims, 'gltf', boat.dispose);
-        } catch (error) { console.warn('Center-console model unavailable', error); }
-        finally { loadingBoat = false; }
-      }
-    };
     window.addEventListener('keydown', e => {
-      if (e.repeat || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (e.repeat || e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLInputElement && !['checkbox', 'range', 'button'].includes(e.target.type))) return;
       const key = e.key.toLowerCase();
       if (e.code === 'F3') { e.preventDefault(); togglePanel(); }
       else if (key === 't') void setPreset(presetName === 'sunset' ? 'midday' : 'sunset');
@@ -265,7 +261,7 @@ export async function startCinematic(backend) {
         const names = Object.keys(PRESETS);
         void setPreset(names[(names.indexOf(presetName) + 1) % names.length]);
       } else if (key === 'm') audio.toggleMute();
-      else if (key === 'b') void switchBoat();
+      else if (key === 'b') boats.cycle();
       else if (key === 'p') audio.setPaused(document.hidden || rig.photoMode);
       else if (key === '1') rig.setMode('orbit');
       else if (key === '2') rig.setMode('fly');
@@ -278,7 +274,10 @@ export async function startCinematic(backend) {
       const simDt = rig.photoMode ? 0 : dt;
       time += simDt;
       sim.update(time, simDt, params.waves);
+      rig.hull.probes.visible = probesOn && rig.mode === 'boat';
       rig.update(dt);
+      if (rig.hull.probes.visible) rig.hull.probes.update();
+      boats.update(params.quality, rig.camera);
       if (!rig.photoMode && rig.mode === 'boat') {
         const h = rig.hull;
         const a = activities.update(dt, time, h.position.x, h.position.y, h.position.z);
@@ -358,6 +357,17 @@ export async function startCinematic(backend) {
     window.__app = {
       ready: Promise.resolve(), assetsReady: Promise.resolve(),
       params: () => cloneParams(params), setPreset, setQuality, frame,
+      setBoat: kind => boats.select(kind),
+      setRenderScale: scale => {
+        budget.lockScale(scale);
+        resize();
+        return frame();
+      },
+      setGpuTimer: on => {
+        if (device) renderer.backend.trackTimestamp = on && timestampSupported;
+        gui.setGpuTiming(on && timestampSupported, timestampSupported);
+        return frame();
+      },
       setParam: (path, value) => { apply(setPath(params, path, value), path.startsWith('waves.'), path.startsWith('sky.')); return frame(); },
       setMode: mode => { rig.setMode(mode); return frame(); },
       stats: () => hud.stats(), simTime: () => time, preset: () => presetName,

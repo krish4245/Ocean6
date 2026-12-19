@@ -35,6 +35,12 @@ export class Keys {
 
 function isTyping(e: KeyboardEvent): boolean {
   const t = e.target as HTMLElement | null;
+  if (t?.tagName === "INPUT") {
+    const input = t as HTMLInputElement;
+    if (["checkbox", "button", "range"].includes(input.type)) {
+      return e.key === " " || (input.type === "range" && e.key.startsWith("Arrow"));
+    }
+  }
   return !!t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA");
 }
 

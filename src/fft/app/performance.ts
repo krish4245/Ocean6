@@ -16,6 +16,7 @@ export class FrameBudget {
   cpuMs = 0;
   gpuMs: number | null = null;
   benchmarking = true;
+  private scaleLocked = false;
   private elapsed = 0;
   private samples = 0;
   private frameSum = 0;
@@ -29,9 +30,16 @@ export class FrameBudget {
 
   setAuto(on: boolean): void {
     this.auto = on;
+    if (on) this.scaleLocked = false;
     this.benchmarking = on;
     this.elapsed = this.samples = this.frameSum = this.cpuSum = this.gpuSum = this.gpuSamples = 0;
     this.headroom = this.overload = this.sinceAdjustment = this.lastTierChange = 0;
+  }
+
+  /** Fix resolution for captures until automatic quality is enabled again. */
+  lockScale(scale: number): void {
+    this.scale = Math.min(1, Math.max(0.6, scale));
+    this.scaleLocked = true;
   }
 
   /** Ignore the hidden interval and resume with fresh timing averages. */
@@ -44,7 +52,7 @@ export class FrameBudget {
   }
 
   /** Returns a tier change only after enough evidence has accumulated. */
-  sample(intervalMs: number, cpuMs: number, gpuMs: number | null, tier: QualityTier): QualityTier | null {
+  sample(intervalMs: number, cpuMs: number, gpuMs: number | null, tier: QualityTier, holdScale = false): QualityTier | null {
     if (!Number.isFinite(intervalMs) || intervalMs <= 0 || !Number.isFinite(cpuMs) || cpuMs < 0) return null;
     // A long interruption is not evidence of sustained GPU load.
     if (intervalMs > 250) return null;
@@ -78,10 +86,10 @@ export class FrameBudget {
     if (this.sinceAdjustment < 750) return null;
     const windowMs = this.sinceAdjustment;
     this.sinceAdjustment = 0;
-    if (this.frameMs > 18.5) {
+    if (!this.scaleLocked && this.frameMs > 18.5 && !holdScale) {
       this.scale = Math.max(MIN_RENDER_SCALE, this.scale - 0.05);
       this.headroom = 0;
-    } else if (this.frameMs < 17.4 && this.cpuMs < 6 && (this.gpuMs === null || this.gpuMs < 13.5)) {
+    } else if (!this.scaleLocked && this.frameMs < 17.4 && this.cpuMs < 6 && (this.gpuMs === null || this.gpuMs < 13.5)) {
       this.headroom += windowMs;
       if (this.headroom >= 5000) {
         this.scale = Math.min(1, this.scale + 0.025);

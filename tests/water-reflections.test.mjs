@@ -12,7 +12,7 @@ function rendererFor(Builder, target = null, mrt = null) {
     backend: { capabilities: { getUniformBufferLimit: () => 65536 },
       utils: { getTextureSampleData: () => ({ primarySamples: 1 }) }, gl: { getExtension: () => null } },
     lighting: { enabled: false }, shadowMap: { enabled: false }, debug: { diagnostics: { keywords: false } },
-    getRenderTarget: () => target, getMRT: () => mrt, getOutputBufferType: () => THREE.HalfFloatType,
+    getRenderTarget: () => target, getCanvasTarget: () => null, getMRT: () => mrt, getOutputBufferType: () => THREE.HalfFloatType,
     hasFeature: () => false, hasCompatibility: () => true,
     outputColorSpace: THREE.SRGBColorSpace,
     coordinateSystem: Builder === THREE.WGSLNodeBuilder ? THREE.WebGPUCoordinateSystem : THREE.WebGLCoordinateSystem,

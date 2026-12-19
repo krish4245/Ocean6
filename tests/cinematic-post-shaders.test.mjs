@@ -16,7 +16,7 @@ test('post effects generate WGSL and GLSL at every quality tier', async () => {
     const { GpuPost } = await server.ssrLoadModule('/src/cinematic/post.js');
     for (const quality of ['low', 'medium', 'high', 'ultra']) {
       for (const Builder of [THREE.WGSLNodeBuilder, THREE.GLSLNodeBuilder]) {
-        for (const ssr of quality === 'high' || quality === 'ultra' ? [false, true] : [false]) {
+        for (const ssr of [false, true]) {
         const renderer = {
           contextNode: { isContextNode: true, getFlowContextData: () => ({}) },
           library: { fromMaterial: m => m, getToneMappingFunction: () => THREE.TSL.acesFilmicToneMapping },

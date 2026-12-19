@@ -12,6 +12,7 @@
     "assets:boat": "node scripts/compress-boat.mjs",
     "assets:reference": "node scripts/optimize-reference-boat.mjs",
     "inspect:boat": "node scripts/inspect-boat.mjs",
+    "capture:boats": "node scripts/capture-boats.mjs",
     "licenses": "node scripts/list-licenses.mjs",
     "preview": "vite preview --host 0.0.0.0"
   },
@@ -36,6 +37,7 @@
     "@webgpu/types": "^0.1.74",
     "ktx2-encoder": "^0.6.0",
     "meshoptimizer": "^1.3.0",
+    "playwright": "^1.66.1",
     "sharp": "^0.35.6",
     "typescript": "^5.9.3",
     "vite": "^7.1.0",
