@@ -6,6 +6,7 @@ import { CinematicOcean, GpuFoamTrail, GpuSpray, GpuSmoke } from './scene';
 import { GpuPost } from './post';
 import { GpuRain } from './rain';
 import { FishLife } from './fishLife';
+import { SurfaceWildlife } from '../fft/app/fx/surfaceWildlife';
 import { applySunLighting, createSkyEnvironment } from './lighting';
 import { CameraRig } from '../fft/app/cameras';
 import { WaterRamps } from '../fft/app/ramps';
@@ -36,7 +37,7 @@ export async function startCinematic(backend) {
   const root = document.getElementById('app');
   const ui = document.getElementById('ui');
   const loading = new LoadingOverlay(root);
-  let renderer, sim, water, rig, ramps, activities, post, foam, spray, smoke, rain, environment, fish;
+  let renderer, sim, water, rig, ramps, activities, post, foam, spray, smoke, rain, environment, fish, wildlife;
   let device, scope = false;
   try {
     await loading.next();
@@ -85,7 +86,8 @@ export async function startCinematic(backend) {
     spray = new GpuSpray(256);
     rain = new GpuRain();
     fish = new FishLife(params.quality, ramps);
-    scene.add(ramps, activities, coast, smoke.mesh, foam.mesh, foam.debug, foam.ripples, spray.mesh, rain.mesh, fish.group);
+    wildlife = new SurfaceWildlife(ramps);
+    scene.add(ramps, activities, coast, smoke.mesh, foam.mesh, foam.debug, foam.ripples, spray.mesh, rain.mesh, fish.group, wildlife.group);
     const sampler = { heightAt: (x, z) => sim.height.heightAt(x, z) };
     rig = new CameraRig(renderer.domElement, window.innerWidth / window.innerHeight, sampler, ramps);
     rig.setMode('boat');
@@ -156,6 +158,7 @@ export async function startCinematic(backend) {
     const hud = new Hud(root, null, backend === 'webgpu' ? 'GPU WebGPU' : 'GPU WebGL2');
     const gui = new Gui(ui, params, presetName, dpr(), backend === 'webgpu');
     fish.mountPanel(gui);
+    wildlife.mountControls(gui.el.querySelector('.panel-body'), false);
     const boats = new BoatSelection(rig.hull, renderer, root);
     let probesOn = false;
     const label = gui.el.querySelector('.tagline');
@@ -281,6 +284,8 @@ export async function startCinematic(backend) {
       rig.hull.probes.visible = probesOn && rig.mode === 'boat';
       rig.update(dt);
       fish.update(simDt, time, rig.hull, sim.height, water, params.quality, interval);
+      wildlife.enabled = fish.enabled;
+      wildlife.update(simDt, rig.hull, sim.height, params.quality);
       fish.paintPanel();
       if (rig.hull.probes.visible) rig.hull.probes.update();
       boats.update(params.quality, rig.camera);
@@ -369,6 +374,7 @@ export async function startCinematic(backend) {
       setFishEnabled: on => { fish.setEnabled(on); return frame(); },
       fish: () => fish.stats(),
       triggerFishJump: () => fish.triggerJump(),
+      triggerSurfaceJump: () => { wildlife.enabled = fish.enabled; return wildlife.requestJump(); },
       setRenderScale: scale => {
         budget.lockScale(scale);
         resize();
@@ -412,7 +418,7 @@ export async function startCinematic(backend) {
   } catch (error) {
     if (scope && device) { try { await device.popErrorScope(); } catch {} }
     try { rig?.dispose(); } catch {}
-    try { water?.dispose(); sim?.dispose(); post?.dispose(); foam?.dispose(); spray?.dispose(); smoke?.dispose(); rain?.dispose(); fish?.dispose(); environment?.dispose(); } catch {}
+    try { water?.dispose(); sim?.dispose(); post?.dispose(); foam?.dispose(); spray?.dispose(); smoke?.dispose(); rain?.dispose(); fish?.dispose(); wildlife?.dispose(); environment?.dispose(); } catch {}
     try { renderer?.dispose(); } catch {}
     renderer?.domElement.remove();
     loading.el.remove();

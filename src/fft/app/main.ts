@@ -18,6 +18,7 @@ import { RainSystem, type RainFrame } from "./rain/rainSystem";
 import { SpraySystem, type SprayBowSource, type SprayFrame } from "./spray/spraySystem";
 import { Wake } from "./wake";
 import { FoamTrail } from "./fx/foamTrail";
+import { SurfaceWildlife } from "./fx/surfaceWildlife";
 import { BowSheet } from "./fx/bowSheet";
 import { CameraRig, MODE_INDEX, type CameraMode } from "./cameras";
 import { BoatAudio } from "./audio";
@@ -40,6 +41,8 @@ interface AppApi {
   setQuality: (tier: QualityTier) => Promise<void>;
   setMode: (m: CameraMode) => Promise<void>;
   setBoat: (kind: Boat) => Promise<void>;
+  setFishEnabled: (enabled: boolean) => Promise<void>;
+  triggerSurfaceJump: () => boolean;
   setRenderScale: (scale: number) => Promise<void>;
   frame: () => Promise<void>;
   /**
@@ -205,6 +208,9 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   scene.add(activities);
   const rig = new CameraRig(renderer.domElement, window.innerWidth / window.innerHeight, buoyancy, ramps);
   scene.add(rig.hull, rig.hull.probes);
+  const wildlife = new SurfaceWildlife(ramps);
+  const wildlifeWater = { heightAt: (x: number, z: number) => buoyancy.covers(x, z) ? buoyancy.heightAt(x, z) : 0 };
+  scene.add(wildlife.group);
   // Boat files load on selection. The physics proxy stays fixed for every skin.
   const boatAssetReady = Promise.resolve();
   const boats = new BoatSelection(rig.hull, renderer, root);
@@ -347,6 +353,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
   const card = buildModeCard(ui, rig);
   const hud = new Hud(ui, card.fps, "GPU WebGL2", gpuTimer.supported);
   const gui = new Gui(ui, params, presetName, maxDpr(), "gpu" in navigator);
+  wildlife.mountControls(gui.el.querySelector<HTMLElement>(".panel-body"), true);
   gui.setGpuTiming(userGpuTiming && gpuTimer.supported, gpuTimer.supported);
   const perfToggle = document.createElement("button");
   perfToggle.className = "performance-toggle";
@@ -576,6 +583,7 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     }
     rig.update(dt);
     boats.update(params.quality, rig.camera);
+    wildlife.update(simDt, rig.hull, wildlifeWater, params.quality);
     if (boat && !rig.photoMode) {
       const h = rig.hull;
       const act = activities.update(dt, simTime, h.position.x, h.position.y, h.position.z);
@@ -905,6 +913,11 @@ async function boot(loading: LoadingOverlay): Promise<void> {
     setPreset,
     setQuality,
     setBoat: kind => boats.select(kind),
+    setFishEnabled: enabled => {
+      wildlife.setEnabled(enabled);
+      return frame();
+    },
+    triggerSurfaceJump: () => wildlife.requestJump(),
     setRenderScale: scale => {
       budget.lockScale(scale);
       applyRenderScale();

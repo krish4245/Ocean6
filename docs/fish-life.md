@@ -1,6 +1,8 @@
 # Fish life
 
-The modern WebGPU and WebGL2 paths use a bounded fish simulation around the boat. Schools follow a shared direction and keep space between fish. Fish scatter near the boat and its wake, then return to their schools. Occasional fish jump through the surface. The simulation uses the water height sampler and keeps its state in typed arrays.
+The modern WebGPU and WebGL2 paths use a bounded fish simulation around the boat. Schools start ahead of the chase camera, with some swimming close to the surface. Fish scatter near the boat and its wake, then return to their schools. The simulation uses the water height sampler and keeps its state in typed arrays.
+
+All renderers also show surface schools, moving shark fins with wakes, and occasional groups of jumping fish with splashes. These encounters start near the boat's forward view and recur as the boat moves. On the original renderer, the water height outside the sampled area is approximated as zero.
 
 The fish fade with depth. They are fully visible up to 2 m below the surface and disappear at 10 m. The modern water samples the opaque scene behind it, attenuates its color by the distance traveled through water and offsets the sample using the wave normal. Low quality omits the offset. See [fish assets](fish-assets.md) for the original models, atlas layout and license.
 
@@ -13,7 +15,7 @@ The fish fade with depth. They are fully visible up to 2 m below the surface and
 | High | 700 | 5 | 2 |
 | Ultra or Max | 1,400 | 6 | 2 |
 
-Open the performance panel with F3 to view fish controls and statistics. Fish can also be switched on or off through `window.__app.setFishEnabled(enabled)` in the browser console. Use `window.__app.triggerFishJump()` to request a jump near the boat for a visual check. Low quality has no jumping.
+Open the performance panel with F3 to view fish controls and statistics. Select **Make fish jump** to request a surface jump. Fish can also be switched on or off through `window.__app.setFishEnabled(enabled)` in the browser console. Use `window.__app.triggerSurfaceJump()` to request a surface jump. Surface jumps work on Low quality as well.
 
 ## Capture and measure
 

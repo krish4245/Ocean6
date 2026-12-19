@@ -278,6 +278,7 @@ export class FishLife {
 
   setEnabled(on) {
     this.enabled = Boolean(on);
+    if (this.checkbox) this.checkbox.checked = this.enabled;
     this.group.visible = this.enabled;
     this.lastEvent = this.behavior.eventSerial;
     if (this.enabled) void this.loadAssets();

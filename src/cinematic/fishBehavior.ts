@@ -38,6 +38,8 @@ const CELL = 4;
 const SCHOOL_COUNT = 6;
 const LONER = 255;
 const SAMPLE_STRIDE = 32;
+const SCHOOL_AHEAD = [15, 23, 32, 19, 38, 45] as const;
+const SCHOOL_SIDE = [-4, 5, -9, 9, -12, 13] as const;
 
 /**
  * World-space fish state. Arrays remain allocated when quality changes.
@@ -132,11 +134,15 @@ export class FishBehavior {
     return true;
   }
 
-  private placeSchool(g: number, bx: number, bz: number, water: FishHeightSampler): void {
-    const angle = this.random() * TAU, distance = 20 + this.random() * 42;
-    this.schoolX[g] = bx + Math.cos(angle) * distance;
-    this.schoolZ[g] = bz + Math.sin(angle) * distance;
-    this.schoolAngle[g] = this.random() * TAU;
+  private placeSchool(g: number, bx: number, bz: number, water: FishHeightSampler, heading: number): void {
+    const fx = -Math.sin(heading), fz = -Math.cos(heading), rx = -fz, rz = fx;
+    const ahead = SCHOOL_AHEAD[g]! + this.random() * 3;
+    const side = SCHOOL_SIDE[g]! + (this.random() - 0.5) * 3;
+    this.schoolX[g] = bx + fx * ahead + rx * side;
+    this.schoolZ[g] = bz + fz * ahead + rz * side;
+    // Cross the view from side to side as the schools swim.
+    this.schoolAngle[g] = Math.atan2(rx * (g % 2 ? -1 : 1) + fx * 0.3,
+      rz * (g % 2 ? -1 : 1) + fz * 0.3);
     this.schoolSurface[g] = water.heightAt(this.schoolX[g]!, this.schoolZ[g]!);
   }
 
@@ -162,7 +168,9 @@ export class FishBehavior {
     this.heading[i] = Math.atan2(-this.vx[i]!, -this.vz[i]!);
     this.pitch[i] = 0;
     this.speed[i] = v;
-    this.targetDepth[i] = 0.65 + this.random() * (g === LONER ? 5.4 : 4.8);
+    this.targetDepth[i] = g === 0 || g === 1 || g === 3
+      ? 0.35 + this.random() * 1.25
+      : 0.7 + this.random() * (g === LONER ? 3.8 : 3.5);
     const h = g === LONER ? this.schoolSurface[0]! : this.schoolSurface[g]!;
     this.surface[i] = this.surfaceTarget[i] = h;
     this.positions[k + 1] = h - this.targetDepth[i]!;
@@ -170,15 +178,15 @@ export class FishBehavior {
     this.state[i] = 0;
   }
 
-  private initialize(bx: number, bz: number, water: FishHeightSampler, obstacles?: Float32Array): void {
-    for (let g = 0; g < SCHOOL_COUNT; g++) this.placeSchool(g, bx, bz, water);
+  private initialize(bx: number, bz: number, heading: number, water: FishHeightSampler, obstacles?: Float32Array): void {
+    for (let g = 0; g < SCHOOL_COUNT; g++) this.placeSchool(g, bx, bz, water, heading);
     for (let i = 0; i < this.count; i++) {
       const g = this.random() < 0.09 ? LONER : i % SCHOOL_COUNT;
       this.school[i] = g;
       this.species[i] = g === LONER ? Math.floor(this.random() * this.speciesCount) : g % this.speciesCount;
       this.phase[i] = this.random() * TAU;
       this.tint[i] = this.random();
-      this.size[i] = 0.32 + this.random() * (0.52 + this.species[i]! * 0.035);
+      this.size[i] = 0.68 + this.random() * (0.62 + this.species[i]! * 0.035);
       this.cruise[i] = 0.65 + this.random() * 1.15;
       this.placeFish(i, bx, bz, obstacles);
     }
@@ -216,7 +224,7 @@ export class FishBehavior {
   triggerJumpNear(time: number, bx: number, bz: number, heading: number, water: FishHeightSampler,
     obstacles?: Float32Array): boolean {
     if (!this.count || !this.caustics) return false;
-    if (!this.initialized) this.initialize(bx, bz, water, obstacles);
+    if (!this.initialized) this.initialize(bx, bz, heading, water, obstacles);
     const fx = -Math.sin(heading), fz = -Math.cos(heading);
     const rx = Math.cos(heading), rz = -Math.sin(heading);
     for (let candidate = 0; candidate < 5; candidate++) {
@@ -270,7 +278,7 @@ export class FishBehavior {
   update(dt: number, time: number, bx: number, bz: number, boatHeading: number, boatSpeed: number,
     water: FishHeightSampler, obstacles?: Float32Array): void {
     if (!this.count) return;
-    if (!this.initialized) this.initialize(bx, bz, water, obstacles);
+    if (!this.initialized) this.initialize(bx, bz, boatHeading, water, obstacles);
     if (!(dt > 0)) return;
     dt = Math.min(dt, 0.05);
     this.elapsed += dt;
@@ -279,7 +287,8 @@ export class FishBehavior {
     // Move the school centres at a steady speed and recycle distant schools.
     for (let g = 0; g < SCHOOL_COUNT; g++) {
       let dx = this.schoolX[g]! - bx, dz = this.schoolZ[g]! - bz;
-      if (dx * dx + dz * dz > 74 * 74) this.placeSchool(g, bx, bz, water);
+      const ahead = dx * -Math.sin(boatHeading) + dz * -Math.cos(boatHeading);
+      if (dx * dx + dz * dz > 65 * 65 || ahead < -24) this.placeSchool(g, bx, bz, water, boatHeading);
       this.schoolAngle[g] += Math.sin(time * 0.18 + g * 2.1) * dt * 0.13;
       const angle = this.schoolAngle[g]!;
       this.schoolX[g] += Math.sin(angle) * dt * 1.1;

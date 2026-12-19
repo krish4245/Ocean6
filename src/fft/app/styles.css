@@ -474,6 +474,19 @@ input[type="range"]::-moz-range-thumb {
   opacity: 0.55;
   cursor: default;
 }
+.wildlife-jump {
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  background: var(--track);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+.wildlife-jump:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .toggle {
   appearance: none;
   -webkit-appearance: none;
