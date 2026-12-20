@@ -10,13 +10,13 @@ export class GerstnerHeight {
   readonly gerstner: GerstnerWave[] = [];
   private time = 0;
 
-  constructor(p: WaveParams) {
+  constructor(p: WaveParams, waveCount = 16, private readonly iterations = 3) {
     let seed = p.seed >>> 0;
     const random = (): number => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
     };
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < Math.min(16, Math.max(1, Math.floor(waveCount))); i++) {
       const wavelength = p.peakWavelength * Math.pow(0.79, i) * (0.92 + random() * 0.16);
       const angle = p.windDirection + (random() - 0.5) * (0.7 + i * 0.055);
       const k = 2 * Math.PI / wavelength;
@@ -31,7 +31,7 @@ export class GerstnerHeight {
 
   heightAt(x: number, z: number): number {
     let px = x, pz = z, h = 0;
-    for (let j = 0; j < 3; j++) {
+    for (let j = 0; j < this.iterations; j++) {
       let dx = 0, dz = 0;
       h = 0;
       for (const w of this.gerstner) {

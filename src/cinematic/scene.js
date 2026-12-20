@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
 import {
-  attribute, cameraPosition, color, exp, float, floor, fract, max, mix,
+  Fn, If, attribute, cameraPosition, color, equirectUV, exp, float, floor, fract, max, mix,
   positionGeometry, positionLocal, positionWorld, pow, smoothstep, texture, transformNormalToView,
   uniform, vec2, vec3, sin, cos, dot, clamp, reflect, length, uv,
 } from 'three/tsl';
@@ -9,6 +9,7 @@ import { clipmapGeometry, snapCamera } from '../fft/render/clipmap';
 import { REFERENCE_BOAT_ANCHORS } from '../fft/app/ship/config';
 import { placeVisualAnchor } from '../fft/app/ship/visualAnchors';
 import { createWaterRefraction } from './waterRefraction';
+import skyMetadata from './realisticSky.json';
 
 // Pool sizes and emission rates follow the selected quality tier.
 export const PARTICLE_BUDGETS = {
@@ -58,10 +59,20 @@ function detailNormal() {
   return tex;
 }
 
+// Rotate a world-space ray into the photographed panorama without per-pixel trig.
+function photoDirection(dir, rotation) {
+  return vec3(dir.x.mul(rotation.x).add(dir.z.mul(rotation.y)), max(dir.y, 0.001),
+    dir.z.mul(rotation.x).sub(dir.x.mul(rotation.y))).normalize();
+}
+
 /** TSL materials use the same displacement and slope textures written by the FFT. */
 export class CinematicOcean {
-  constructor(sim, quality = 'high') {
+  constructor(sim, quality = 'high', style = 'cinematic', photography = null) {
     this.sim = sim;
+    this.realistic = style === 'realistic';
+    this.photography = photography;
+    this.photoRotation = uniform(new THREE.Vector2(1, 0));
+    this.photoStrength = uniform(0);
     this.origin = uniform(new THREE.Vector2());
     this.clock = uniform(0);
     this.sun = uniform(new THREE.Vector3(0, 1, 0));
@@ -71,6 +82,7 @@ export class CinematicOcean {
     this.deep = uniform(new THREE.Color());
     this.trans = uniform(new THREE.Color());
     this.absorption = uniform(new THREE.Color());
+    this.waterAbsorption = uniform(new THREE.Vector3(0.28, 0.09, 0.055));
     this.depth = uniform(32);
     this.fresnelF0 = uniform(0.02);
     this.sssStrength = uniform(1.65);
@@ -109,7 +121,9 @@ export class CinematicOcean {
     // Odd seam vertices use the average of their two coarse neighbours.
     const displacement = sim.gerstner ? displacementAt(world)
       : displacementAt(world.add(seam)).add(displacementAt(world.sub(seam))).mul(0.5);
-    const water = new MeshStandardNodeMaterial({ roughness: 0.24, metalness: 0.04 });
+    const water = this.realistic
+      ? new MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: false, toneMapped: false })
+      : new MeshStandardNodeMaterial({ roughness: 0.24, metalness: 0.04 });
     water.positionNode = vec3(local.x.add(displacement.x), displacement.y, local.y.add(displacement.z));
     const xz = positionWorld.xz;
     const viewDistance = cameraPosition.distance(positionWorld);
@@ -119,7 +133,7 @@ export class CinematicOcean {
         const phase = wavePhase(xz, w);
         const fade = float(1).sub(smoothstep(4 * Math.PI / w.k, 16 * Math.PI / w.k, viewDistance));
         slope = slope.add(vec2(w.x, w.z).mul(cos(phase).mul(w.amplitude * w.k).mul(fade)));
-        foam = max(foam, smoothstep(0.65, 0.95, sin(phase).mul(w.amplitude * w.k * w.chop)).mul(fade).mul(0.35));
+        if (!this.realistic) foam = max(foam, smoothstep(0.65, 0.95, sin(phase).mul(w.amplitude * w.k * w.chop)).mul(fade).mul(0.35));
       }
     }
     sim.cascades.forEach((c, i) => {
@@ -130,12 +144,15 @@ export class CinematicOcean {
       foam = max(foam, max(s.z, crestFoam).mul(fade));
     });
     const detailFade = float(1).sub(smoothstep(18, 95, viewDistance));
-    const ripple = sin(dot(xz, this.wind).mul(4.6).add(this.clock.mul(2.4))).mul(0.045)
-      .add(cos(dot(xz, vec2(-0.58, 0.81)).mul(9.1).sub(this.clock.mul(3.1))).mul(0.025));
-    slope = slope.add(this.wind.mul(ripple).mul(detailFade));
-    const d1 = texture(this.detail, xz.div(18).add(this.wind.mul(this.clock).mul(0.017))).xy.mul(2).sub(1);
+    if (!this.realistic) {
+      const ripple = sin(dot(xz, this.wind).mul(4.6).add(this.clock.mul(2.4))).mul(0.045)
+        .add(cos(dot(xz, vec2(-0.58, 0.81)).mul(9.1).sub(this.clock.mul(3.1))).mul(0.025));
+      slope = slope.add(this.wind.mul(ripple).mul(detailFade));
+    }
+    const detailMap = this.realistic && photography?.available.detail ? photography.detail : this.detail;
+    const d1 = texture(detailMap, xz.div(18).add(this.wind.mul(this.clock).mul(0.017))).xy.mul(2).sub(1);
     const rotated = vec2(xz.x.mul(0.8).add(xz.y.mul(0.6)), xz.y.mul(0.8).sub(xz.x.mul(0.6)));
-    const d2 = texture(this.detail, rotated.div(7.3).sub(this.wind.yx.mul(this.clock).mul(0.023))).xy.mul(2).sub(1);
+    const d2 = texture(detailMap, rotated.div(7.3).sub(this.wind.yx.mul(this.clock).mul(0.023))).xy.mul(2).sub(1);
     slope = slope.add(d1.mul(0.15).add(d2.mul(0.075)).mul(detailFade));
     // Expanding rings perturb nearby water normals during rain.
     const rainGrid = xz.mul(0.85), rainCell = floor(rainGrid);
@@ -145,7 +162,16 @@ export class CinematicOcean {
     const rainRadius = length(rainLocal);
     const ring = float(1).sub(smoothstep(0.015, 0.075, rainRadius.sub(rainPhase.mul(0.48)).abs()))
       .mul(float(1).sub(rainPhase)).mul(float(1).sub(smoothstep(0.38, 0.49, rainRadius)));
-    slope = slope.add(rainLocal.div(max(rainRadius, 0.001)).mul(ring).mul(this.rain).mul(detailFade).mul(0.12));
+    const rainSlope = () => rainLocal.div(max(rainRadius, 0.001)).mul(ring).mul(this.rain).mul(detailFade).mul(0.12);
+    if (this.realistic) {
+      // Dry weather skips the ring calculations on the lightweight path.
+      const wetSlope = Fn(() => {
+        const result = vec2(0).toVar();
+        If(this.rain.greaterThan(0), () => { result.assign(rainSlope()); });
+        return result;
+      })();
+      slope = slope.add(wetSlope);
+    } else slope = slope.add(rainSlope());
     const normal = vec3(slope.x.negate(), 1, slope.y.negate()).normalize();
     const view = cameraPosition.sub(positionWorld).normalize();
     const fresnel = pow(float(1).sub(clamp(dot(normal, view), 0, 1)), 5)
@@ -165,19 +191,38 @@ export class CinematicOcean {
     const opticalDepth = this.depth.mul(float(1).sub(crest.mul(0.92)));
     const deepTint = this.deep.mul(exp(this.absorption.mul(opticalDepth.negate())));
     const shallow = exp(opticalDepth.mul(-0.18)).mul(0.08).add(crest.mul(0.16));
-    water.colorNode = mix(mix(deepTint, this.trans, shallow), color('#d4e4df'), clamp(foam.mul(this.foamGain), 0, 1));
-    water.normalNode = transformNormalToView(normal);
-    this.refraction = createWaterRefraction(water.normalNode, clamp(foam.mul(this.foamGain), 0, 1), quality);
-    water.backdropNode = this.refraction.backdrop;
-    water.transparent = true;
-    water.depthWrite = true;
-    water.side = THREE.DoubleSide;
-    water.forceSinglePass = true;
-    water.roughnessNode = mix(float(0.20), float(0.38), smoothstep(90, 900, viewDistance));
-    const backlight = pow(max(dot(view.negate(), this.sun), 0), this.sssPower);
-    const scatter = this.trans.mul(crest).mul(backlight).mul(this.sssStrength).mul(0.18);
-    water.emissiveNode = sky.mul(fresnel).mul(0.8)
-      .add(this.sunColor.mul(glint).mul(fresnel.add(0.15))).add(scatter);
+    this.refraction = null;
+    if (this.realistic) {
+      const reflected = reflect(view.negate(), normal);
+      const skyReflection = photography
+        ? mix(sky, texture(photography.sky, equirectUV(photoDirection(reflected, this.photoRotation))).rgb, this.photoStrength)
+        : sky;
+      const whitecap = smoothstep(0.55, 0.95, length(slope)).mul(smoothstep(0.05, 0.65, positionWorld.y));
+      const body = mix(this.deep, this.trans, crest.mul(0.12));
+      const sea = mix(body, skyReflection, fresnel.mul(0.92));
+      const sunGlint = pow(max(dot(reflected, this.sun), 0), 420).mul(0.65);
+      const surface = mix(sea.add(this.sunColor.mul(sunGlint)), color('#d8e4df'), whitecap.mul(this.foamGain).mul(0.7));
+      water.colorNode = mix(surface, this.horizon, smoothstep(300, 3200, viewDistance));
+      // Blend nearby submerged life directly, without a scene-color refraction pass.
+      water.opacityNode = mix(float(0.88).add(fresnel.mul(0.11)), float(1), smoothstep(18, 70, viewDistance));
+      water.transparent = true;
+      water.depthWrite = true;
+      water.forceSinglePass = true;
+    } else {
+      water.colorNode = mix(mix(deepTint, this.trans, shallow), color('#d4e4df'), clamp(foam.mul(this.foamGain), 0, 1));
+      water.normalNode = transformNormalToView(normal);
+      this.refraction = createWaterRefraction(water.normalNode, clamp(foam.mul(this.foamGain), 0, 1), quality);
+      water.backdropNode = this.refraction.backdrop;
+      water.transparent = true;
+      water.depthWrite = true;
+      water.side = THREE.DoubleSide;
+      water.forceSinglePass = true;
+      water.roughnessNode = mix(float(0.20), float(0.38), smoothstep(90, 900, viewDistance));
+      const backlight = pow(max(dot(view.negate(), this.sun), 0), this.sssPower);
+      const scatter = this.trans.mul(crest).mul(backlight).mul(this.sssStrength).mul(0.18);
+      water.emissiveNode = sky.mul(fresnel).mul(0.8)
+        .add(this.sunColor.mul(glint).mul(fresnel.add(0.15))).add(scatter);
+    }
     const geometry = clipmapGeometry(32, 7, 1);
     geometry.computeVertexNormals();
     this.surface = new THREE.Mesh(geometry, water);
@@ -202,19 +247,52 @@ export class CinematicOcean {
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(18000, 32, 16), skyMaterial);
     this.sky.frustumCulled = false;
     this.sky.renderOrder = -100;
+    this.photoSky = null;
+    if (this.realistic && photography?.available.sky) {
+      const photoMaterial = new MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false });
+      photoMaterial.colorNode = texture(photography.sky, equirectUV(photoDirection(dir, this.photoRotation))).rgb;
+      this.photoSky = new THREE.Mesh(this.sky.geometry, photoMaterial);
+      this.photoSky.frustumCulled = false;
+      this.photoSky.renderOrder = -100;
+      this.photoSky.visible = false;
+    }
     this.group = new THREE.Group();
     this.group.add(this.surface, this.sky);
+    if (this.photoSky) this.group.add(this.photoSky);
+    this.floor = null;
+    if (this.realistic) {
+      const floorMaterial = new MeshBasicNodeMaterial({ fog: false, toneMapped: false });
+      floorMaterial.colorNode = this.deep;
+      const floorGeometry = new THREE.PlaneGeometry(320, 320);
+      floorGeometry.rotateX(-Math.PI / 2);
+      this.floor = new THREE.Mesh(floorGeometry, floorMaterial);
+      this.group.add(this.floor);
+    }
   }
 
+  get activeSky() { return this.photoSky?.visible ? this.photoSky : this.sky; }
+
   setLook(params) {
-    this.refraction.setLook(params);
+    this.refraction?.setLook(params);
+    const coefficients = params.color.absorptionCoefficients;
+    if (coefficients) this.waterAbsorption.value.set(...coefficients.map(v => Math.max(0, v)));
     const t = params.sky.timeOfDay;
     const y = Math.sin((t - 6) / 12 * Math.PI);
     const horizontal = Math.sqrt(Math.max(0, 1 - y * y));
     this.sun.value.set(horizontal * Math.sin(2.75), y, horizontal * Math.cos(2.75)).normalize();
+    if (this.realistic && this.photography) {
+      this.photography.setSun(this.sun.value, params.sky.cloudCoverage);
+      this.photoRotation.value.copy(this.photography.rotation.value);
+      this.photoStrength.value = this.photography.strength.value;
+      if (this.photoSky) {
+        this.photoSky.visible = this.photoStrength.value > 0;
+        this.sky.visible = !this.photoSky.visible;
+      }
+    }
     const day = THREE.MathUtils.smoothstep(y, -0.15, 0.25);
     const warm = 1 - THREE.MathUtils.smoothstep(y, 0.02, 0.35);
     this.horizon.value.set('#5b7194').lerp(new THREE.Color('#b8dbe9').lerp(new THREE.Color('#efab78'), warm), day);
+    if (this.realistic && this.photoStrength.value > 0) this.horizon.value.setRGB(...skyMetadata.horizon);
     this.zenith.value.set('#182641').lerp(new THREE.Color('#4280b9').lerp(new THREE.Color('#766d95'), warm), day);
     this.sunColor.value.set('#f9e3b6').lerp(new THREE.Color('#ff8c46'), warm).multiplyScalar(params.sun.intensity);
     this.deep.value.set(params.color.waterColor);
@@ -237,13 +315,16 @@ export class CinematicOcean {
     this.origin.value.set(x, z);
     this.surface.position.set(x, 0, z);
     this.sky.position.copy(camera.position);
+    this.photoSky?.position.copy(camera.position);
+    this.floor?.position.set(camera.position.x, -18, camera.position.z);
     this.clock.value = time;
     this.sim.cascades.forEach((c, i) => { this.normalNodes[i].value = c.normals[c.current]; });
   }
 
   dispose() {
     this.surface.geometry.dispose(); this.surface.material.dispose();
-    this.sky.geometry.dispose(); this.sky.material.dispose(); this.detail.dispose();
+    this.sky.geometry.dispose(); this.sky.material.dispose(); this.photoSky?.material.dispose(); this.detail.dispose();
+    this.floor?.geometry.dispose(); this.floor?.material.dispose();
   }
 }
 

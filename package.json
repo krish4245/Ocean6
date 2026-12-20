@@ -12,6 +12,7 @@
     "assets:boat": "node scripts/compress-boat.mjs",
     "assets:reference": "node scripts/optimize-reference-boat.mjs",
     "assets:fish": "node scripts/build-fish-assets.mjs",
+    "assets:realistic": "node scripts/build-realistic-water.mjs",
     "inspect:boat": "node scripts/inspect-boat.mjs",
     "capture:boats": "node scripts/capture-boats.mjs",
     "capture": "node scripts/capture.mjs",

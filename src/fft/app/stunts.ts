@@ -152,6 +152,10 @@ export class StuntTracker {
     root.appendChild(this.banner);
   }
 
+  setVisible(visible: boolean): void {
+    for (const el of [this.scoreBox, this.compassBox, this.livePill, this.banner]) el.hidden = !visible;
+  }
+
   tickFps(): void {
     this.fpsFrames++;
     const now = performance.now();

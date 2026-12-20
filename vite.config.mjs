@@ -16,6 +16,8 @@ const licensedPublicAssets = [
   'assets/fish-life-high.glb',
   'assets/fish-life-low.glb',
   'assets/kloppenheim_05_puresky_2k.hdr',
+  'assets/realistic-sky.webp',
+  'assets/realistic-water-detail.png',
   'assets/speedboat.glb',
   'assets/models/galleon.glb',
   'assets/models/palm-bend.glb',

@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { RampSampler } from "./ramps";
 import { Ship } from "./ship/ship";
+import type { DrivingStyle } from './drivingStyle';
 
 export type CameraMode = "orbit" | "fly" | "boat";
 export const MODE_INDEX: Record<CameraMode, number> = { orbit: 1, fly: 2, boat: 3 };
@@ -56,6 +57,7 @@ export class CameraRig {
   nitro = 1.0;
   photoMode = false;
   boosting = false;
+  drivingStyle: DrivingStyle = 'cinematic';
   private turboTimer = 0;
   private readonly orbit: OrbitControls;
   private readonly keys: Keys;
@@ -159,6 +161,12 @@ export class CameraRig {
     this.modeListeners.push(cb);
   }
 
+  setDrivingStyle(style: DrivingStyle): void {
+    this.drivingStyle = style;
+    this.turboTimer = 0;
+    this.boosting = false;
+  }
+
   clearInput(): void {
     this.keys.clear();
     this.dragging = false;
@@ -213,6 +221,7 @@ export class CameraRig {
 
   /** Boost nitro fuel (0..1) and optionally trigger a brief forward turbo surge. */
   triggerBoost(nitroGain = 0.35, surgeSpeed = 7.5): void {
+    if (this.drivingStyle === 'realistic') return;
     this.nitro = Math.min(1, this.nitro + nitroGain);
     this.turboTimer = 0.9;
     const h = this.hull;
@@ -247,7 +256,8 @@ export class CameraRig {
     const h = this.hull;
     const rawThrottle = (k.has("w") || k.has("arrowup") ? 1 : 0) - (k.has("s") || k.has("arrowdown") ? 1 : 0);
     if (this.turboTimer > 0) this.turboTimer = Math.max(0, this.turboTimer - dt);
-    const manualBoost = k.has("shift") && rawThrottle > 0 && this.nitro > 0.02;
+    const realistic = this.drivingStyle === 'realistic';
+    const manualBoost = !realistic && k.has("shift") && rawThrottle > 0 && this.nitro > 0.02;
     this.boosting = this.turboTimer > 0 || manualBoost;
     if (manualBoost) {
       this.nitro = Math.max(0, this.nitro - dt * 0.22);
@@ -258,14 +268,15 @@ export class CameraRig {
     const throttle = (this.turboTimer > 0 ? 1 : rawThrottle) * boostMult;
     const rudder = (k.has("a") || k.has("arrowleft") ? 1 : 0) - (k.has("d") || k.has("arrowright") ? 1 : 0);
     const brake = k.has(" ") ? 1 : 0;
-    h.update(dt, throttle, rudder, this.water, brake, this.ramps);
+    h.update(dt, throttle, rudder, this.water, brake, realistic ? undefined : this.ramps);
     this.lastWaterHeight = this.water.heightAt(h.position.x, h.position.z);
     const trackBaseY = h.physics.airborne || h.physics.onRamp ? Math.max(this.lastWaterHeight, h.position.y) : this.lastWaterHeight;
 
     // Speed-sensitive FOV for GTA-style cruise & nitro boost sensation.
     const speedRatio = THREE.MathUtils.clamp(Math.abs(h.speed) / 28, 0, 1.15);
     const boostFov = this.turboTimer > 0 || manualBoost ? 4.5 : 0;
-    const targetFov = this.boatCamView === 2 ? 60 + boostFov : 52 + speedRatio * 7.5 + boostFov;
+    const targetFov = realistic ? (this.boatCamView === 2 ? 60 : 55)
+      : this.boatCamView === 2 ? 60 + boostFov : 52 + speedRatio * 7.5 + boostFov;
     if (Math.abs(this.camera.fov - targetFov) > 0.02) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 4));
       this.camera.updateProjectionMatrix();
@@ -274,12 +285,17 @@ export class CameraRig {
     if (this.boatCamView === 2) {
       // Bow / helm first-person view.
       const fwd = this.tmpFwd.set(-Math.sin(h.heading), 0, -Math.cos(h.heading));
-      const ideal = this.tmpRight.copy(h.position).addScaledVector(fwd, 1.6);
+      const ideal = this.tmpRight.copy(h.position).addScaledVector(fwd, realistic ? -1.16 : 1.6);
+      if (realistic) {
+        ideal.x += Math.cos(h.heading) * 0.48;
+        ideal.z -= Math.sin(h.heading) * 0.48;
+      }
       ideal.y = Math.max(h.position.y + 1.55, trackBaseY + 1.45);
       this.camera.position.lerp(ideal, Math.min(1, dt * 12));
       this.lookTarget.copy(h.position).addScaledVector(fwd, 28);
       this.lookTarget.y = trackBaseY + 1.3;
       this.camera.lookAt(this.lookTarget);
+      if (realistic) this.camera.rotateZ(THREE.MathUtils.clamp(h.roll * 0.35, -0.12, 0.12));
       return;
     }
 
@@ -313,12 +329,14 @@ export class CameraRig {
     this.shakeTime += dt;
     this.shake *= Math.exp(-dt * 5);
     this.camera.position.copy(this.chasePosition);
-    const vibration = speedRatio * 0.012 + this.shake;
+    const vibration = realistic ? speedRatio * 0.003 : speedRatio * 0.012 + this.shake;
     this.camera.position.x += Math.sin(this.shakeTime * 31) * vibration;
     this.camera.position.y += Math.sin(this.shakeTime * 43 + 0.7) * vibration;
-    const aheadX = h.position.x - Math.sin(h.heading) * 3.5;
-    const aheadZ = h.position.z - Math.cos(h.heading) * 3.5;
+    const lookAhead = realistic ? 6 : 3.5;
+    const aheadX = h.position.x - Math.sin(h.heading) * lookAhead;
+    const aheadZ = h.position.z - Math.cos(h.heading) * lookAhead;
     this.lookTarget.lerp(this.tmpRight.set(aheadX, trackBaseY + 1.15, aheadZ), Math.min(1, dt * 7.5));
     this.camera.lookAt(this.lookTarget);
+    if (realistic) this.camera.rotateZ(THREE.MathUtils.clamp(h.roll * 0.12, -0.05, 0.05));
   }
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import { GpuFftOcean } from './gpuOcean';
 import { GerstnerHeight } from './gerstner';
+import { OceanPhotography } from './photography';
 import { CinematicOcean, GpuFoamTrail, GpuSpray, GpuSmoke } from './scene';
 import { GpuPost } from './post';
 import { GpuRain } from './rain';
@@ -21,10 +22,11 @@ import { LoadingOverlay } from '../fft/app/loading';
 import { FrameBudget, FRAME_BUDGET_MS } from '../fft/app/performance';
 import { DEFAULT_PARAMS, cloneParams, tierConfig } from '../fft/core/params';
 import { INITIAL_PRESET, PRESETS, presetParams, setPath } from '../fft/app/presets';
+import { HelmReadout, initialDrivingStyle, mountDrivingStyleButton } from '../fft/app/drivingStyle';
 import '../fft/app/styles.css';
 
-function gerstner(params) {
-  const height = new GerstnerHeight(params.waves);
+function gerstner(params, realistic = false) {
+  const height = new GerstnerHeight(params.waves, realistic ? 8 : 16, realistic ? 2 : 3);
   return {
     cascades: [], gerstner: height.gerstner, height,
     update(time, _dt, waves) { height.update(time, waves.animationSpeed); },
@@ -37,11 +39,12 @@ export async function startCinematic(backend) {
   const root = document.getElementById('app');
   const ui = document.getElementById('ui');
   const loading = new LoadingOverlay(root);
-  let renderer, sim, water, rig, ramps, activities, post, foam, spray, smoke, rain, environment, fish, wildlife;
+  let renderer, sim, water, rig, ramps, activities, post, foam, spray, smoke, rain, environment, fish, wildlife, photography;
   let device, scope = false;
   try {
     await loading.next();
-    renderer = new WebGPURenderer({ forceWebGL: backend === 'webgl', antialias: true, trackTimestamp: backend === 'webgpu' });
+    const initialStyle = initialDrivingStyle(location.search);
+    renderer = new WebGPURenderer({ forceWebGL: backend === 'webgl', antialias: initialStyle !== 'realistic', trackTimestamp: backend === 'webgpu' });
     await renderer.init();
     if (backend === 'webgpu' && !renderer.backend.isWebGPUBackend) throw new Error('WebGPU adapter unavailable');
     if (backend === 'webgl' && !renderer.backend.isWebGLBackend) throw new Error('WebGL2 unavailable');
@@ -55,12 +58,23 @@ export async function startCinematic(backend) {
     root.insertBefore(renderer.domElement, loading.el);
     const budget = new FrameBudget();
     let params = presetParams(INITIAL_PRESET, DEFAULT_PARAMS);
+    let drivingStyle = initialStyle;
+    if (drivingStyle === 'realistic') {
+      params.sky.timeOfDay = 13.04;
+      params.color.waterColor = '#194366';
+      params.color.transmissionColor = '#348c91';
+    }
     params.fresnel.ssr = tierConfig(params.quality).ssr && params.fresnel.ssr;
     let presetName = INITIAL_PRESET;
     let userDpr = Infinity;
-    const dpr = () => Math.min(window.devicePixelRatio || 1, tierConfig(params.quality).dprCap, userDpr) * budget.scale;
+    let appliedDpr = 0;
+    const dpr = () => Math.min(window.devicePixelRatio || 1, tierConfig(params.quality).dprCap, userDpr, drivingStyle === 'realistic' ? 1 : Infinity) * budget.scale;
+    const updateDpr = () => {
+      const ratio = dpr();
+      if (Math.abs(ratio - appliedDpr) > 0.001) { renderer.setPixelRatio(ratio); appliedDpr = ratio; }
+    };
     const resize = () => {
-      renderer.setPixelRatio(dpr());
+      updateDpr();
       renderer.setSize(window.innerWidth, window.innerHeight);
       if (rig) {
         rig.camera.aspect = window.innerWidth / window.innerHeight;
@@ -68,9 +82,11 @@ export async function startCinematic(backend) {
       }
     };
     resize();
-    const makeSim = p => backend === 'webgpu' ? GpuFftOcean.create(renderer, p) : Promise.resolve(gerstner(p));
+    photography = await OceanPhotography.load();
+    const makeSim = (p, style = drivingStyle) => style === 'realistic' ? Promise.resolve(gerstner(p, true))
+      : backend === 'webgpu' ? GpuFftOcean.create(renderer, p) : Promise.resolve(gerstner(p));
     sim = await makeSim(params);
-    water = new CinematicOcean(sim, params.quality);
+    water = new CinematicOcean(sim, params.quality, drivingStyle, photography);
     water.setLook(params);
     await loading.next();
     const scene = new THREE.Scene();
@@ -90,6 +106,7 @@ export async function startCinematic(backend) {
     scene.add(ramps, activities, coast, smoke.mesh, foam.mesh, foam.debug, foam.ripples, spray.mesh, rain.mesh, fish.group, wildlife.group);
     const sampler = { heightAt: (x, z) => sim.height.heightAt(x, z) };
     rig = new CameraRig(renderer.domElement, window.innerWidth / window.innerHeight, sampler, ramps);
+    rig.setDrivingStyle(drivingStyle);
     rig.setMode('boat');
     scene.add(rig.hull, rig.hull.probes);
     const sun = new THREE.DirectionalLight(0xffffff, 2.5);
@@ -104,12 +121,13 @@ export async function startCinematic(backend) {
     environment = createSkyEnvironment();
     const cube = new THREE.CubeCamera(1, 25000, environment);
     const skyScene = new THREE.Scene();
-    const captureSky = water.sky.clone();
-    captureSky.position.set(0, 0, 0);
-    skyScene.add(captureSky);
     const canEnvironment = backend === 'webgpu' || !!renderer.backend.gl?.getExtension('EXT_color_buffer_float');
     const capture = () => {
       if (!canEnvironment) return;
+      skyScene.clear();
+      const captureSky = water.activeSky.clone();
+      captureSky.position.set(0, 0, 0);
+      skyScene.add(captureSky);
       cube.update(renderer, skyScene);
       scene.environment = environment.texture;
       scene.environmentIntensity = 0.85;
@@ -122,7 +140,7 @@ export async function startCinematic(backend) {
       const shadows = params.quality !== 'low';
       renderer.shadowMap.enabled = shadows;
       sun.castShadow = shadows;
-      const size = params.quality === 'medium' ? 512 : params.quality === 'high' ? 1024 : 2048;
+      const size = drivingStyle === 'realistic' || params.quality === 'medium' ? 512 : params.quality === 'high' ? 1024 : 2048;
       sun.shadow.mapSize.set(size, size);
       applySunLighting(sun, hemi, water, rig.hull.position);
     };
@@ -131,14 +149,14 @@ export async function startCinematic(backend) {
     capture();
     water.update(rig.camera, 0);
     sim.update(0, 0, params.waves);
-    const postEnabled = canEnvironment;
+    const wantsPost = () => canEnvironment && drivingStyle === 'cinematic';
     const makePost = () => {
       const p = new GpuPost(renderer, scene, rig.camera, params.quality, water.surface, params.fresnel.ssr);
       p.shaftsEnabled.value = Number(params.underwater.sunShafts);
       return p;
     };
-    const wantsSsr = () => postEnabled && params.fresnel.ssr;
-    if (postEnabled) post = makePost();
+    const wantsSsr = () => wantsPost() && params.fresnel.ssr;
+    if (wantsPost()) post = makePost();
     await loading.next();
     rain.mesh.visible = true;
     rain.mesh.geometry.instanceCount = 1;
@@ -155,18 +173,30 @@ export async function startCinematic(backend) {
 
     const audio = new BoatAudio();
     const stunts = new StuntTracker(root, () => audio.playStuntChime());
+    const helm = new HelmReadout(root);
     const hud = new Hud(root, null, backend === 'webgpu' ? 'GPU WebGPU' : 'GPU WebGL2');
     const gui = new Gui(ui, params, presetName, dpr(), backend === 'webgpu');
     fish.mountPanel(gui);
     wildlife.mountControls(gui.el.querySelector('.panel-body'), false);
     const boats = new BoatSelection(rig.hull, renderer, root);
+    if (drivingStyle === 'realistic') void boats.select('reference').catch(error => console.warn('Reference boat unavailable', error));
     let probesOn = false;
     const label = gui.el.querySelector('.tagline');
-    if (label) label.textContent = backend === 'webgpu' ? 'WebGPU · FFT ocean' : 'WebGL2 · Gerstner ocean';
+    const paintStyle = mountDrivingStyleButton(root, drivingStyle, style => { void setDrivingStyle(style); });
+    const syncStyle = () => {
+      rig.setDrivingStyle(drivingStyle);
+      ramps.visible = activities.visible = coast.visible = smoke.mesh.visible = drivingStyle === 'cinematic';
+      stunts.setVisible(drivingStyle === 'cinematic');
+      helm.setVisible(drivingStyle === 'realistic' && rig.mode === 'boat');
+      paintStyle(drivingStyle);
+      if (label) label.textContent = `${backend === 'webgpu' ? 'WebGPU' : 'WebGL2'} · ${drivingStyle === 'realistic' ? 'Photographic Gerstner' : backend === 'webgpu' ? 'FFT ocean' : 'Gerstner ocean'}`;
+    };
+    syncStyle();
+    rig.onModeChange(mode => helm.setVisible(drivingStyle === 'realistic' && mode === 'boat'));
     const syncCapabilities = () => {
       for (const id of ['buoyancyProbes', 'wakeProbes', 'spray', 'rain', 'ssr', 'sunShafts']) {
         const el = gui.el.querySelector('[data-testid="' + id + '"]');
-        if (el) el.disabled = (id === 'ssr' || id === 'sunShafts') && !postEnabled;
+        if (el) el.disabled = (id === 'ssr' || id === 'sunShafts') && !wantsPost();
       }
     };
     syncCapabilities();
@@ -184,16 +214,18 @@ export async function startCinematic(backend) {
     let waiters = [], driving = false;
     const frame = () => new Promise(resolve => waiters.push(resolve));
     const timestampSupported = !!(device && device.features.has('timestamp-query'));
-    gui.setGpuTiming(timestampSupported, timestampSupported);
+    if (device) renderer.backend.trackTimestamp = false;
+    gui.setGpuTiming(false, timestampSupported);
     const rebuild = async () => {
       const version = ++generation;
       const snapshot = cloneParams(params);
+      const style = drivingStyle;
       gui.setRebuilding(true);
       let next;
       try {
-        next = await makeSim(snapshot);
+        next = await makeSim(snapshot, style);
         if (version !== generation) { next.dispose(); return; }
-        const nextWater = new CinematicOcean(next, snapshot.quality);
+        const nextWater = new CinematicOcean(next, snapshot.quality, style, photography);
         nextWater.setLook(params);
         const oldSim = sim, oldWater = water;
         scene.remove(oldWater.group);
@@ -201,10 +233,16 @@ export async function startCinematic(backend) {
         scene.add(water.group);
         post?.reflections?.setWater(water.surface);
         applyLook();
+        capture();
         oldWater.dispose(); oldSim.dispose();
       } catch (error) {
         next?.dispose();
         console.warn('Ocean rebuild failed', error);
+        if (version === generation && water.realistic !== (drivingStyle === 'realistic')) {
+          drivingStyle = water.realistic ? 'realistic' : 'cinematic';
+          syncStyle();
+          post?.dispose(); post = wantsPost() ? makePost() : null;
+        }
       } finally {
         if (version === generation) { gui.setRebuilding(false); syncCapabilities(); }
       }
@@ -214,13 +252,25 @@ export async function startCinematic(backend) {
       generation++;
       rebuildTimer = window.setTimeout(() => { void rebuild(); }, 250);
     };
+    const setDrivingStyle = async style => {
+      if (style !== 'realistic' && style !== 'cinematic') throw new Error('Unknown driving style');
+      if (style === drivingStyle) return;
+      clearTimeout(rebuildTimer);
+      drivingStyle = style;
+      syncStyle();
+      resize();
+      post?.dispose(); post = wantsPost() ? makePost() : null;
+      applyLook(); syncCapabilities();
+      await rebuild();
+      await frame();
+    };
     const apply = (next, rebuildWaves = false, newSky = false) => {
       const previousQuality = params.quality;
       params = next;
       applyLook();
       gui.sync(params); syncCapabilities();
       resize();
-      if (postEnabled && (previousQuality !== params.quality || Boolean(post?.reflections) !== wantsSsr())) {
+      if (wantsPost() && (previousQuality !== params.quality || Boolean(post?.reflections) !== wantsSsr())) {
         post?.dispose();
         post = makePost();
       }
@@ -268,6 +318,7 @@ export async function startCinematic(backend) {
         const names = Object.keys(PRESETS);
         void setPreset(names[(names.indexOf(presetName) + 1) % names.length]);
       } else if (key === 'm') audio.toggleMute();
+      else if (key === 'r') void setDrivingStyle(drivingStyle === 'realistic' ? 'cinematic' : 'realistic');
       else if (key === 'b') boats.cycle();
       else if (key === 'p') audio.setPaused(document.hidden || rig.photoMode);
       else if (key === '1') rig.setMode('orbit');
@@ -283,13 +334,17 @@ export async function startCinematic(backend) {
       sim.update(time, simDt, params.waves);
       rig.hull.probes.visible = probesOn && rig.mode === 'boat';
       rig.update(dt);
+      if (drivingStyle === 'realistic' && rig.mode === 'boat') {
+        const h = rig.hull;
+        helm.update(dt, h.speed, h.heading, h.physics.throttle);
+      }
       fish.update(simDt, time, rig.hull, sim.height, water, params.quality, interval);
       wildlife.enabled = fish.enabled;
       wildlife.update(simDt, rig.hull, sim.height, params.quality);
       fish.paintPanel();
       if (rig.hull.probes.visible) rig.hull.probes.update();
       boats.update(params.quality, rig.camera);
-      if (!rig.photoMode && rig.mode === 'boat') {
+      if (!rig.photoMode && rig.mode === 'boat' && drivingStyle === 'cinematic') {
         const h = rig.hull;
         const a = activities.update(dt, time, h.position.x, h.position.y, h.position.z);
         if (a.ringsHit) {
@@ -308,11 +363,18 @@ export async function startCinematic(backend) {
           audio.playLanding(Math.min(1, h.physics.lastLandingImpact / 12));
           if (post) post.splash.value = Math.min(1, h.physics.lastLandingImpact / 10);
         }
+      } else if (!rig.photoMode && rig.mode === 'boat') {
+        const h = rig.hull;
+        audio.update(dt, h.speed, h.physics.throttle, h.physics.body.angularVelocity.x, false);
+        if (lastLanding !== h.physics.landingSequence) {
+          lastLanding = h.physics.landingSequence;
+          audio.playLanding(Math.min(1, h.physics.lastLandingImpact / 12));
+        }
       } else if (!rig.photoMode) {
         activities.update(dt, time, rig.camera.position.x, rig.camera.position.y, rig.camera.position.z);
         stunts.updateHudState(1, 0, 0, '');
       }
-      water.update(rig.camera, backend === 'webgl' ? time * params.waves.animationSpeed : time);
+      water.update(rig.camera, sim.gerstner ? time * params.waves.animationSpeed : time);
       foam.update(simDt, time, rig.hull, sim.height, rig.mode === 'boat', params.quality);
       spray.update(simDt, time, rig.hull, sim.height, params.spray.enabled && (rig.mode === 'boat' || fish.recentSplash(time)),
         params.quality, params.spray, rig.mode === 'boat');
@@ -340,7 +402,7 @@ export async function startCinematic(backend) {
       if (measure) {
         const tier = budget.sample(interval, cpu, gpuMs, params.quality, fish.canShed());
         if (tier && auto) apply({ ...params, quality: tier }, true);
-        renderer.setPixelRatio(dpr());
+        updateDpr();
         if (timestampSupported && renderer.backend.trackTimestamp && ++frameCount % 30 === 0 && !gpuPending) {
           gpuPending = true;
           void renderer.resolveTimestampsAsync('render').then(ms => { if (Number.isFinite(ms)) gpuMs = ms; })
@@ -370,6 +432,7 @@ export async function startCinematic(backend) {
     window.__app = {
       ready: Promise.resolve(), assetsReady: Promise.resolve(),
       params: () => cloneParams(params), setPreset, setQuality, frame,
+      setDrivingStyle, drivingStyle: () => drivingStyle,
       setBoat: kind => boats.select(kind),
       setFishEnabled: on => { fish.setEnabled(on); return frame(); },
       fish: () => fish.stats(),
@@ -418,7 +481,7 @@ export async function startCinematic(backend) {
   } catch (error) {
     if (scope && device) { try { await device.popErrorScope(); } catch {} }
     try { rig?.dispose(); } catch {}
-    try { water?.dispose(); sim?.dispose(); post?.dispose(); foam?.dispose(); spray?.dispose(); smoke?.dispose(); rain?.dispose(); fish?.dispose(); wildlife?.dispose(); environment?.dispose(); } catch {}
+    try { water?.dispose(); sim?.dispose(); post?.dispose(); foam?.dispose(); spray?.dispose(); smoke?.dispose(); rain?.dispose(); fish?.dispose(); wildlife?.dispose(); environment?.dispose(); photography?.dispose(); } catch {}
     try { renderer?.dispose(); } catch {}
     renderer?.domElement.remove();
     loading.el.remove();

@@ -8,6 +8,8 @@ The following bundled assets have recorded CC0 1.0 sources. CC0 is described in 
 | `center-console-fishing-boat.glb` | [Mint Center Console Fishing Boat](https://mint.gg/free-3d-models/center-console-fishing-boat) |
 | `speedboat.glb` | [Innerscene Speedboat](https://www.innerscene.com/tools/library/3d-parts/speedboat-436b0fd0) |
 | `kloppenheim_05_puresky_2k.hdr` | [Poly Haven Kloppenheim 05](https://polyhaven.com/a/kloppenheim_05_puresky) |
+| `realistic-sky.webp` | Tone-mapped version of [Poly Haven Kloppenheim 05 Pure Sky](https://polyhaven.com/a/kloppenheim_05_puresky) |
+| `realistic-water-detail.png` | Derived from [Endless Blue Waters by Kupono Kuwamura](https://commons.wikimedia.org/wiki/File:Endless_Blue_Waters_(Unsplash).jpg), CC0 |
 | `models/palm-bend.glb`, `models/palm-short.glb`, `models/palm-tall.glb` | [Kenney Nature Kit](https://kenney.nl/assets/nature-kit) |
 | `models/galleon.glb` | [Daniel Quevedo, Pirate Ship](https://opengameart.org/content/pirate-ship-0) |
 

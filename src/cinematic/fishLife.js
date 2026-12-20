@@ -302,11 +302,12 @@ export class FishLife {
     const begin = performance.now();
     this.time.value = time;
     this.sun.value.copy(ocean.sun.value);
-    this.absorption.value.copy(ocean.refraction.absorption.value);
+    this.absorption.value.copy(ocean.refraction?.absorption.value ?? ocean.waterAbsorption.value);
     this.origin.value.set(Math.floor(this.boatX / 24) * 24, Math.floor(this.boatZ / 24) * 24);
     this.bed.position.set(this.origin.value.x, 0, this.origin.value.y);
     this.shafts.position.set(this.origin.value.x, 0, this.origin.value.y);
-    this.shafts.visible = (tier === 'high' || tier === 'ultra' || tier === 'max') && this.sun.value.y > 0.1;
+    this.bed.visible = !ocean.realistic;
+    this.shafts.visible = !ocean.realistic && (tier === 'high' || tier === 'ultra' || tier === 'max') && this.sun.value.y > 0.1;
     this.nearbyObstacles(this.boatX, this.boatZ);
     this.behavior.count = this.limit;
     this.behavior.update(dt, time, this.boatX, this.boatZ, this.heading, boat.speed, water, this.obstacles);
